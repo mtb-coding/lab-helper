@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light">
+    <title>Lab Helper</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <h1>Lab Helper</h1>
+    </header>
+    <main>
+      <section class="panel" aria-labelledby="data-label">
+        <label id="data-label" for="data">Data</label>
+        <textarea id="data" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+        <ul id="errors" class="errors" hidden></ul>
+      </section>
+
+      <section class="panel" aria-label="Graph">
+        <div class="toolbar">
+          <div class="segmented" role="group" aria-label="Graph type">
+            <button type="button" id="type-line" aria-pressed="true">Line</button>
+            <button type="button" id="type-bar" aria-pressed="false">Bar</button>
+          </div>
+          <button type="button" id="download" class="icon-btn" title="Download PNG" aria-label="Download PNG">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v8.59l2.3-2.3a1 1 0 1 1 1.4 1.42l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.42L11 12.59V4a1 1 0 0 1 1-1Zm-7 14a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v2a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1Z"/>
+            </svg>
+          </button>
+        </div>
+        <div class="fields">
+          <input id="title" type="text" placeholder="Title" aria-label="Title">
+          <input id="xlabel" type="text" placeholder="X axis" aria-label="X axis">
+          <input id="ylabel" type="text" placeholder="Y axis" aria-label="Y axis">
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart"></canvas>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="stats-heading">
+        <h2 id="stats-heading">Stats</h2>
+        <div class="table-wrap">
+          <table id="stats">
+            <thead>
+              <tr>
+                <th scope="col">Condition</th>
+                <th scope="col">Mean</th>
+                <th scope="col">Min</th>
+                <th scope="col">Max</th>
+                <th scope="col">Range</th>
+                <th scope="col" id="rate-head">Rate</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="results-heading">
+        <div class="toolbar">
+          <h2 id="results-heading">Results</h2>
+          <button type="button" id="copy" class="icon-btn" title="Copy summary" aria-label="Copy summary">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path fill="currentColor" d="M9 4a2 2 0 0 0-2 2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-1h1a2 2 0 0 0 2-2V8.41A2 2 0 0 0 18.41 7L16 4.59A2 2 0 0 0 14.59 4H9Zm0 2h5.59L16 7.41V15h-1V8.41A2 2 0 0 0 13.59 7H9V6ZM6 8h7a2 2 0 0 1 2 2v8H6V8Z"/>
+            </svg>
+            <span id="copy-label" hidden>Copied</span>
+          </button>
+        </div>
+        <p id="summary"></p>
+      </section>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
