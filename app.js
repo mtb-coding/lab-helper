@@ -17,37 +17,37 @@ import {
 } from "./src/lab.mjs";
 
 const NAMED_COLORS = {
-  red: "#c62828",
-  blue: "#1565c0",
-  green: "#2e7d32",
-  yellow: "#c4a000",
-  orange: "#ef6c00",
-  purple: "#6a1b9a",
-  pink: "#c2185b",
-  brown: "#6d4c41",
-  black: "#212121",
-  white: "#9e9e9e",
-  gray: "#616161",
-  grey: "#616161",
-  cyan: "#00838f",
-  magenta: "#ad1457",
-  teal: "#00695c",
-  indigo: "#283593",
-  violet: "#7b1fa2",
-  gold: "#b8860b",
-  silver: "#9e9e9e",
-  dark: "#424242",
+  red: "#c4473d",
+  blue: "#3b6ea5",
+  green: "#3d7a4c",
+  yellow: "#c49a2e",
+  orange: "#d97838",
+  purple: "#7a4d8f",
+  pink: "#c44a6e",
+  brown: "#7a5648",
+  black: "#2c241c",
+  white: "#a3988e",
+  gray: "#6e655c",
+  grey: "#6e655c",
+  cyan: "#2a7a80",
+  magenta: "#b04a6a",
+  teal: "#2d6f64",
+  indigo: "#4a5490",
+  violet: "#7a4a8c",
+  gold: "#b08a2a",
+  silver: "#a3988e",
+  dark: "#5a524a",
 };
 
 const FALLBACK_COLORS = [
-  "#8e24aa",
-  "#00897b",
-  "#d84315",
-  "#3949ab",
-  "#00838f",
-  "#f4511e",
-  "#5d4037",
-  "#546e7a",
+  "#8a4e9a",
+  "#2e8a7a",
+  "#d05a32",
+  "#4a5a9a",
+  "#2a7a80",
+  "#d4683a",
+  "#6a5048",
+  "#5a6a72",
 ];
 
 const COLOR_KEYS = Object.keys(NAMED_COLORS).sort((a, b) => b.length - a.length);
@@ -392,12 +392,30 @@ function clearResults() {
   els.analysis.textContent = "";
 }
 
+function chartTheme() {
+  const s = getComputedStyle(document.documentElement);
+  return {
+    ink: s.getPropertyValue("--chart-ink").trim() || "#2c241c",
+    grid: s.getPropertyValue("--chart-grid").trim() || "rgba(70, 45, 25, 0.08)",
+    font: s.getPropertyValue("--font").trim() || 'ui-rounded, "Segoe UI", system-ui, sans-serif',
+  };
+}
+
+function applyChartDefaults() {
+  const theme = chartTheme();
+  window.Chart.defaults.font.family = theme.font;
+}
+
 function waitForChart() {
-  if (window.Chart) return Promise.resolve();
+  if (window.Chart) {
+    applyChartDefaults();
+    return Promise.resolve();
+  }
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const tick = () => {
       if (window.Chart) {
+        applyChartDefaults();
         resolve();
         return;
       }
@@ -427,8 +445,9 @@ const errorBarPlugin = {
       ctx.beginPath();
       ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
       ctx.clip();
-      ctx.strokeStyle = isBar ? "#111" : ds.borderColor;
+      ctx.strokeStyle = isBar ? chartTheme().ink : ds.borderColor;
       ctx.lineWidth = 1.5;
+      ctx.lineCap = "round";
       meta.data.forEach((el, i) => {
         const err = ds.errorBars[i];
         const raw = ds.data[i];
@@ -494,13 +513,13 @@ function chartOptions(dataset, linear) {
   const xText = slot.x.trim();
   const yText = slot.y.trim();
   const fontSize = settings.fontSize;
-  const gridColor = "rgba(17, 17, 17, 0.08)";
+  const { ink, grid: gridColor } = chartTheme();
   const yMin = rate ? NaN : parseBound(settings.yMin);
   const yMax = rate ? NaN : parseBound(settings.yMax);
   const boundsOk = !(Number.isFinite(yMin) && Number.isFinite(yMax) && yMin >= yMax);
   const yScale = {
-    title: { display: Boolean(yText), text: yText, color: "#111", font: { size: fontSize } },
-    ticks: { color: "#111", font: { size: fontSize }, callback: (v) => roundValue(v) },
+    title: { display: Boolean(yText), text: yText, color: ink, font: { size: fontSize } },
+    ticks: { color: ink, font: { size: fontSize }, callback: (v) => roundValue(v) },
     grid: { display: settings.grid, color: gridColor },
     beginAtZero: rate || (settings.startAtZero && !Number.isFinite(yMin)),
   };
@@ -513,8 +532,8 @@ function chartOptions(dataset, linear) {
   }
 
   const xScale = {
-    title: { display: Boolean(xText), text: xText, color: "#111", font: { size: fontSize } },
-    ticks: { color: "#111", font: { size: fontSize } },
+    title: { display: Boolean(xText), text: xText, color: ink, font: { size: fontSize } },
+    ticks: { color: ink, font: { size: fontSize } },
     grid: { display: settings.grid, color: gridColor },
   };
   if (linear) {
@@ -548,7 +567,7 @@ function chartOptions(dataset, linear) {
         labels: {
           boxWidth: 12,
           padding: Math.max(8, fontSize),
-          color: "#111",
+          color: ink,
           font: { size: fontSize },
           filter: (item, data) => !data.datasets[item.datasetIndex].isTrend,
         },
@@ -556,7 +575,7 @@ function chartOptions(dataset, linear) {
       title: {
         display: Boolean(title),
         text: title,
-        color: "#111",
+        color: ink,
         font: { size: fontSize + 2, weight: "600" },
         padding: { bottom: 8 },
       },
@@ -591,6 +610,7 @@ function seriesDatasets(dataset, linear) {
         backgroundColor: colors,
         borderColor: colors,
         borderWidth: 0,
+        borderRadius: 8,
       },
     ];
   }
@@ -613,6 +633,9 @@ function seriesDatasets(dataset, linear) {
     pointBackgroundColor: color,
     pointBorderColor: color,
     borderWidth: settings.lineWidth,
+    borderCapStyle: "round",
+    borderJoinStyle: "round",
+    borderRadius: isBar ? 8 : 0,
     pointRadius,
     pointHoverRadius: pointRadius > 0 ? Math.max(pointRadius + 2, 4) : 0,
     tension: settings.smooth && !scatter ? 0.35 : 0,
@@ -631,6 +654,8 @@ function seriesDatasets(dataset, linear) {
         borderColor: color,
         backgroundColor: color,
         borderWidth: Math.max(1, settings.lineWidth - 0.5),
+        borderCapStyle: "round",
+        borderJoinStyle: "round",
         borderDash: [6, 4],
         pointRadius: 0,
         pointHoverRadius: 0,
