@@ -47,6 +47,7 @@
             <p>Rows for the same condition are averaged at each x-value. Names that match, ignoring capitalization, are grouped. A trailing trial marker is removed first, so Red T1, Red - Trial 2, Red (Rep 3), and Red_run4 all group as Red. The marker must be T, Trial, Rep, Replicate, or Run, followed by a number, and it must follow a space or one of - _ : , (. A name such as Red 1 is not grouped. A condition that appears only once keeps the name you typed, even if it includes a trial marker.</p>
             <p>The x-values must all be numbers. The line and scatter graphs place points at their true x positions, so uneven spacing such as 0, 5, 15, 30 is drawn to scale. The bar graph gives each x-value an equal slot.</p>
             <p>The Link section loads a Google Sheets link or any direct CSV link into the data box. The sheet must be shared as Anyone with the link, or published to the web. A normal sheet link, such as one that ends in /edit#gid=0, is converted to a CSV address. A published link that ends in output=csv also works. The loaded text follows the same rules as a paste.</p>
+            <p>The Customize section can set a min and max for each axis, and can switch either axis to a log scale. A blank min or max is chosen automatically. In a bar chart, the x min and max keep only the categories in that range. A log x-axis is available in Line and Scatter. A log scale cannot show values at or below 0, and those points are left off the graph.</p>
             <p>The Customize section sets the x unit and y unit. A blank unit uses the text in parentheses at the end of the axis label, such as min in Time (min). Rounding uses decimal places by default, or significant figures when selected. Rounding applies to the stats table, results, report, copied table, and the y-axis and tooltips. The x-values are not rounded, and the trendline equation and R² keep a fixed precision.</p>
             <p>Errors appear under the data box. When the problem is in a specific row, the message starts with that line number.</p>
             <h3>Examples</h3>
@@ -91,11 +92,20 @@
           <summary>Customize</summary>
           <div class="customize-body">
             <div id="series-opts" class="series-opts"></div>
-            <div class="opt-row">
-              <label>Y min <input id="y-min" type="number" step="any" inputmode="decimal"></label>
-              <label>Y max <input id="y-max" type="number" step="any" inputmode="decimal"></label>
-              <label><input id="y-zero" type="checkbox"> Start at 0</label>
+            <div class="opt-row axis-row">
+              <span class="opt-group">X axis</span>
+              <label>Min <input id="x-min" type="number" step="any" inputmode="decimal"></label>
+              <label>Max <input id="x-max" type="number" step="any" inputmode="decimal"></label>
+              <label><input id="x-log" type="checkbox"> Log</label>
             </div>
+            <div class="opt-row axis-row">
+              <span class="opt-group">Y axis</span>
+              <label>Min <input id="y-min" type="number" step="any" inputmode="decimal"></label>
+              <label>Max <input id="y-max" type="number" step="any" inputmode="decimal"></label>
+              <label><input id="y-zero" type="checkbox"> Start at 0</label>
+              <label><input id="y-log" type="checkbox"> Log</label>
+            </div>
+            <p id="axis-note" class="axis-note" hidden></p>
             <div class="opt-row">
               <label><input id="grid" type="checkbox" checked> Grid</label>
               <label>Legend

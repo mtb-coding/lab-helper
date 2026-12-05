@@ -411,6 +411,18 @@ tbody tr:nth-child(even) td {
   margin-bottom: 0.5rem;
 }
 
+.opt-group {
+  font-weight: 650;
+  min-width: 3.4rem;
+}
+
+.axis-note {
+  margin: -0.1rem 0 0.55rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
 .opt-row label {
   display: inline-flex;
   align-items: center;

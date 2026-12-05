@@ -75,6 +75,104 @@ export function unitFromLabel(label) {
 }
 
 /** True when every x-value is a finite number, so a linear axis can be used. */
+
+/** Parse a blankable numeric field. An empty string is NaN, not 0. */
+export function parseBound(raw) {
+  const s = String(raw ?? "").trim();
+  if (s === "") return NaN;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/**
+ * Resolve min and max for an axis. A blank field means auto. When log is on,
+ * a bound must be greater than 0. When both are set, min must be less than max.
+ * Invalid bounds are dropped and explained in `error`.
+ */
+export function axisBounds(minRaw, maxRaw, { log = false } = {}) {
+  let min = parseBound(minRaw);
+  let max = parseBound(maxRaw);
+  let error = "";
+  if (Number.isFinite(min) && Number.isFinite(max) && min >= max) {
+    return { min: NaN, max: NaN, error: "Min must be less than max." };
+  }
+  if (log && Number.isFinite(min) && min <= 0) {
+    error = "Log scale needs a min greater than 0.";
+    min = NaN;
+  }
+  if (log && Number.isFinite(max) && max <= 0) {
+    error = error || "Log scale needs a max greater than 0.";
+    max = NaN;
+  }
+  return { min, max, error };
+}
+
+export function inXRange(x, min, max) {
+  if (Number.isFinite(min) && !(Number.isFinite(x) && x >= min)) return false;
+  if (Number.isFinite(max) && !(Number.isFinite(x) && x <= max)) return false;
+  return true;
+}
+
+/** Indices of x-values that fall inside an optional min and max. */
+export function categoryIndices(xs, min, max) {
+  return xs.map((_, i) => i).filter((i) => inXRange(xs[i], min, max));
+}
+
+/**
+ * How many plotted values would be hidden because a log axis cannot show
+ * 0 or a negative number. Each point is counted at most once.
+ */
+export function logHiddenCount(xs, seriesList, { xLog = false, yLog = false } = {}) {
+  if (!xLog && !yLog) return 0;
+  let n = 0;
+  for (const values of seriesList) {
+    for (let i = 0; i < values.length; i++) {
+      const y = values[i];
+      if (!Number.isFinite(y)) continue;
+      const x = xs[i];
+      if (xLog && !(Number.isFinite(x) && x > 0)) n += 1;
+      else if (yLog && y <= 0) n += 1;
+    }
+  }
+  return n;
+}
+
+export function logHiddenMessage(count) {
+  if (!count) return "";
+  return `Log scale hides ${count} value${count === 1 ? "" : "s"} at or below 0.`;
+}
+
+/**
+ * Sample a linear fit y = slope * x + intercept across [x0, x1] so it can be
+ * drawn as a curve on a log axis. Points that a log axis cannot show are skipped.
+ */
+export function trendlinePoints(slope, intercept, x0, x1, { xLog = false, yLog = false, samples = 48 } = {}) {
+  if (![slope, intercept, x0, x1].every(Number.isFinite)) return [];
+  let lo = Math.min(x0, x1);
+  let hi = Math.max(x0, x1);
+  if (xLog) {
+    if (hi <= 0) return [];
+    if (lo <= 0) lo = hi / 1000;
+  }
+  if (lo === hi) {
+    const y = slope * lo + intercept;
+    if (xLog && lo <= 0) return [];
+    if (yLog && y <= 0) return [];
+    return [{ x: lo, y }];
+  }
+  const n = Math.max(2, Math.round(samples));
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1);
+    const x = xLog ? Math.exp(Math.log(lo) + (Math.log(hi) - Math.log(lo)) * t) : lo + (hi - lo) * t;
+    if (xLog && x <= 0) continue;
+    const y = slope * x + intercept;
+    if (yLog && y <= 0) continue;
+    pts.push({ x, y });
+  }
+  return pts;
+}
+
 export function isNumericAxis(x) {
   return Array.isArray(x) && x.length > 0 && x.every((v) => typeof v === "number" && Number.isFinite(v));
 }

@@ -10,6 +10,8 @@ Paste a data table, then use the graph, stats, and results summary. The Format p
 
 The Link section loads a Google Sheets link or any direct CSV link into the data box. The sheet must be shared as Anyone with the link, or published to the web. The app converts a normal sheet link to a CSV address and fetches it in the browser, so the data does not pass through any other server.
 
+The Customize section can set a min and max for each axis, and can switch either axis to a log scale. A blank min or max is chosen automatically. In a bar chart, the x min and max keep only the categories in that range. A log x-axis is available in Line and Scatter. A log scale cannot show values at or below 0, and those points are left off the graph.
+
 The Customize section sets an x unit and a y unit, which default to the text in parentheses at the end of each axis label. It also sets rounding, either decimal places or significant figures. Rounding applies to the stats table, the results text, the report, the copied table, and the y-axis and tooltips. The x-values are not rounded, and the trendline equation and R² keep a fixed precision.
 
 The Report section gives a figure caption built from the axis labels and a short Data and analysis paragraph, each with a Copy button.

@@ -1,5 +1,5 @@
 // Bump CACHE when the shell files change so old caches are removed on activate.
-const CACHE = "lab-helper-2026-12-05-2";
+const CACHE = "lab-helper-2026-12-05-3";
 const SHELL = [
   "./",
   "index.html",

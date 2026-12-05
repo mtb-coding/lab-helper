@@ -12,6 +12,13 @@ import {
   reportParagraph,
   sheetCsvUrls,
   dataTable,
+  parseBound,
+  axisBounds,
+  categoryIndices,
+  inXRange,
+  logHiddenCount,
+  logHiddenMessage,
+  trendlinePoints,
   toTSV,
   toHTML,
 } from "./src/lab.mjs";
@@ -69,9 +76,13 @@ function defaultSettings() {
   return {
     colors: {},
     hidden: [],
+    xMin: "",
+    xMax: "",
+    xLog: false,
     yMin: "",
     yMax: "",
     startAtZero: false,
+    yLog: false,
     grid: true,
     legend: "bottom",
     smooth: false,
@@ -111,9 +122,13 @@ function sanitizeSettings(saved) {
   if (Array.isArray(saved.hidden)) {
     settings.hidden = saved.hidden.filter((name) => typeof name === "string");
   }
+  if (typeof saved.xMin === "string" || typeof saved.xMin === "number") settings.xMin = String(saved.xMin);
+  if (typeof saved.xMax === "string" || typeof saved.xMax === "number") settings.xMax = String(saved.xMax);
+  if (typeof saved.xLog === "boolean") settings.xLog = saved.xLog;
   if (typeof saved.yMin === "string" || typeof saved.yMin === "number") settings.yMin = String(saved.yMin);
   if (typeof saved.yMax === "string" || typeof saved.yMax === "number") settings.yMax = String(saved.yMax);
   if (typeof saved.startAtZero === "boolean") settings.startAtZero = saved.startAtZero;
+  if (typeof saved.yLog === "boolean") settings.yLog = saved.yLog;
   if (typeof saved.grid === "boolean") settings.grid = saved.grid;
   if (["top", "bottom", "right", "off"].includes(saved.legend)) settings.legend = saved.legend;
   if (typeof saved.smooth === "boolean") settings.smooth = saved.smooth;
@@ -164,9 +179,14 @@ const els = {
   download: document.getElementById("download"),
   canvas: document.getElementById("chart"),
   seriesOpts: document.getElementById("series-opts"),
+  xMin: document.getElementById("x-min"),
+  xMax: document.getElementById("x-max"),
+  xLog: document.getElementById("x-log"),
   yMin: document.getElementById("y-min"),
   yMax: document.getElementById("y-max"),
   yZero: document.getElementById("y-zero"),
+  yLog: document.getElementById("y-log"),
+  axisNote: document.getElementById("axis-note"),
   grid: document.getElementById("grid"),
   legend: document.getElementById("legend"),
   smooth: document.getElementById("smooth"),
@@ -257,17 +277,15 @@ function seriesColor(name, index) {
   return colorFor(name, index);
 }
 
-function parseBound(raw) {
-  const s = String(raw).trim();
-  if (s === "") return NaN;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : NaN;
-}
-
 function fillOptionInputs() {
+  els.xMin.value = settings.xMin;
+  els.xMax.value = settings.xMax;
+  els.xLog.checked = settings.xLog;
   els.yMin.value = settings.yMin;
   els.yMax.value = settings.yMax;
   els.yZero.checked = settings.startAtZero;
+  els.yLog.checked = settings.yLog;
+  syncAxisControls();
   els.grid.checked = settings.grid;
   els.legend.value = settings.legend;
   els.smooth.checked = settings.smooth;
@@ -289,9 +307,13 @@ function syncDigitsBounds() {
 }
 
 function readOptionInputs() {
+  settings.xMin = els.xMin.value.trim();
+  settings.xMax = els.xMax.value.trim();
+  settings.xLog = els.xLog.checked;
   settings.yMin = els.yMin.value.trim();
   settings.yMax = els.yMax.value.trim();
   settings.startAtZero = els.yZero.checked;
+  settings.yLog = els.yLog.checked;
   settings.grid = els.grid.checked;
   settings.legend = els.legend.value;
   settings.smooth = els.smooth.checked;
@@ -357,7 +379,78 @@ function setView(next) {
   }
   els.points.disabled = view === "scatter";
   els.smooth.disabled = view === "scatter";
+  syncAxisControls();
   showLabels();
+}
+
+function xLogAllowed() {
+  return view === "line" || view === "scatter";
+}
+
+function xRangeAllowed() {
+  return view !== "rate";
+}
+
+function yLogOn() {
+  return settings.yLog;
+}
+
+function xLogOn() {
+  return settings.xLog && xLogAllowed();
+}
+
+function syncAxisControls() {
+  const xRange = xRangeAllowed();
+  const xLog = xLogAllowed();
+  els.xMin.disabled = !xRange;
+  els.xMax.disabled = !xRange;
+  els.xLog.disabled = !xLog;
+  els.yZero.disabled = yLogOn();
+}
+
+function resolvedXBounds() {
+  if (!xRangeAllowed()) return { min: NaN, max: NaN, error: "" };
+  return axisBounds(settings.xMin, settings.xMax, { log: xLogOn() });
+}
+
+function resolvedYBounds() {
+  if (view === "rate") return axisBounds("", "", { log: yLogOn() });
+  return axisBounds(settings.yMin, settings.yMax, { log: yLogOn() });
+}
+
+function setAxisNote(text) {
+  els.axisNote.textContent = text;
+  els.axisNote.hidden = !text;
+}
+
+function updateAxisNote(dataset) {
+  const parts = [];
+  const xBounds = resolvedXBounds();
+  const yBounds = resolvedYBounds();
+  if (xBounds.error) parts.push(xBounds.error);
+  if (yBounds.error && yBounds.error !== xBounds.error) parts.push(yBounds.error);
+  if (dataset) {
+    let hidden = 0;
+    if (view === "rate") {
+      const stats = computeStats(dataset);
+      hidden = logHiddenCount(
+        visibleSeries(dataset).map(() => 1),
+        [visibleSeries(dataset).map(({ i }) => stats[i].rate)],
+        { yLog: yLogOn() },
+      );
+    } else {
+      const { min, max } = resolvedXBounds();
+      const idx = barIndexList(dataset).filter((i) => !usesNumericX(dataset) || inXRange(dataset.x[i], min, max));
+      hidden = logHiddenCount(
+        idx.map((i) => dataset.x[i]),
+        visibleSeries(dataset).map(({ s }) => idx.map((i) => s.values[i])),
+        { xLog: xLogOn(), yLog: yLogOn() },
+      );
+    }
+    const msg = logHiddenMessage(hidden);
+    if (msg) parts.push(msg);
+  }
+  setAxisNote(parts.join(" "));
 }
 
 function renderErrors(errors) {
@@ -390,6 +483,7 @@ function clearResults() {
   els.summary.textContent = "";
   els.caption.textContent = "";
   els.analysis.textContent = "";
+  setAxisNote("");
 }
 
 function chartTheme() {
@@ -453,16 +547,30 @@ const errorBarPlugin = {
         const raw = ds.data[i];
         const v = raw !== null && typeof raw === "object" ? raw.y : raw;
         if (!Number.isFinite(err) || !Number.isFinite(v) || err <= 0) return;
+        const yLog = yScale.type === "logarithmic";
+        if (yLog && v <= 0) return;
+        const hi = v + err;
+        const lo = v - err;
+        const drawHi = !yLog || hi > 0;
+        const drawLo = !yLog || lo > 0;
+        if (!drawHi && !drawLo) return;
         const half = isBar ? Math.min(6, (el.width || 12) / 3) : 4;
-        const top = yScale.getPixelForValue(v + err);
-        const bottom = yScale.getPixelForValue(v - err);
+        const mid = yScale.getPixelForValue(v);
         ctx.beginPath();
-        ctx.moveTo(el.x, top);
-        ctx.lineTo(el.x, bottom);
-        ctx.moveTo(el.x - half, top);
-        ctx.lineTo(el.x + half, top);
-        ctx.moveTo(el.x - half, bottom);
-        ctx.lineTo(el.x + half, bottom);
+        if (drawHi) {
+          const top = yScale.getPixelForValue(hi);
+          ctx.moveTo(el.x, mid);
+          ctx.lineTo(el.x, top);
+          ctx.moveTo(el.x - half, top);
+          ctx.lineTo(el.x + half, top);
+        }
+        if (drawLo) {
+          const bottom = yScale.getPixelForValue(lo);
+          ctx.moveTo(el.x, mid);
+          ctx.lineTo(el.x, bottom);
+          ctx.moveTo(el.x - half, bottom);
+          ctx.lineTo(el.x + half, bottom);
+        }
         ctx.stroke();
       });
       ctx.restore();
@@ -495,14 +603,14 @@ function errorExtent(dataset) {
   return Number.isFinite(min) ? { min, max } : null;
 }
 
-// Line and scatter views use a linear x axis when every x-value is numeric.
-function usesLinearAxis(dataset) {
+// Line and scatter views use a numeric x axis when every x-value is a number.
+function usesNumericX(dataset) {
   return (view === "line" || view === "scatter") && isNumericAxis(dataset.x);
 }
 
-function chartKind(linear) {
+function chartKind(numericX) {
   if (view === "bar" || view === "rate") return "bar";
-  return view === "scatter" && linear ? "scatter" : "line";
+  return view === "scatter" && numericX ? "scatter" : "line";
 }
 
 function chartOptions(dataset, linear) {
@@ -514,18 +622,22 @@ function chartOptions(dataset, linear) {
   const yText = slot.y.trim();
   const fontSize = settings.fontSize;
   const { ink, grid: gridColor } = chartTheme();
-  const yMin = rate ? NaN : parseBound(settings.yMin);
-  const yMax = rate ? NaN : parseBound(settings.yMax);
-  const boundsOk = !(Number.isFinite(yMin) && Number.isFinite(yMax) && yMin >= yMax);
+  const yLog = yLogOn();
+  const xLog = Boolean(linear) && xLogOn();
+  const yBounds = resolvedYBounds();
+  const xBounds = linear || view === "bar" ? resolvedXBounds() : { min: NaN, max: NaN, error: "" };
+  const yMin = yBounds.min;
+  const yMax = yBounds.max;
   const yScale = {
+    type: yLog ? "logarithmic" : "linear",
     title: { display: Boolean(yText), text: yText, color: ink, font: { size: fontSize } },
     ticks: { color: ink, font: { size: fontSize }, callback: (v) => roundValue(v) },
     grid: { display: settings.grid, color: gridColor },
-    beginAtZero: rate || (settings.startAtZero && !Number.isFinite(yMin)),
+    beginAtZero: !yLog && (rate || (settings.startAtZero && !Number.isFinite(yMin))),
   };
-  if (boundsOk && Number.isFinite(yMin)) yScale.min = yMin;
-  if (boundsOk && Number.isFinite(yMax)) yScale.max = yMax;
-  const extent = !rate && dataset ? errorExtent(dataset) : null;
+  if (Number.isFinite(yMin)) yScale.min = yMin;
+  if (Number.isFinite(yMax)) yScale.max = yMax;
+  const extent = !rate && !yLog && dataset ? errorExtent(dataset) : null;
   if (extent) {
     if (!Number.isFinite(yMax)) yScale.suggestedMax = extent.max;
     if (!Number.isFinite(yMin)) yScale.suggestedMin = extent.min;
@@ -537,8 +649,10 @@ function chartOptions(dataset, linear) {
     grid: { display: settings.grid, color: gridColor },
   };
   if (linear) {
-    xScale.type = "linear";
+    xScale.type = xLog ? "logarithmic" : "linear";
     xScale.ticks.callback = (v) => formatNumber(v, X_TICK_FORMAT);
+    if (Number.isFinite(xBounds.min)) xScale.min = xBounds.min;
+    if (Number.isFinite(xBounds.max)) xScale.max = xBounds.max;
   }
 
   const withUnit = (text, unit) => (unit ? `${text} ${unit}` : text);
@@ -592,10 +706,23 @@ function hexAlpha(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function barIndexList(dataset) {
+  if (view !== "bar") return dataset.x.map((_, i) => i);
+  const { min, max } = resolvedXBounds();
+  return categoryIndices(dataset.x, min, max);
+}
+
 function chartLabels(dataset, linear) {
   if (view === "rate") return visibleSeries(dataset).map(({ s }) => s.label);
   if (linear) return undefined;
-  return dataset.x.map((x) => formatNumber(x));
+  return barIndexList(dataset).map((i) => formatNumber(dataset.x[i]));
+}
+
+function plottable(x, y) {
+  if (!Number.isFinite(y)) return false;
+  if (xLogOn() && !(Number.isFinite(x) && x > 0)) return false;
+  if (yLogOn() && y <= 0) return false;
+  return true;
 }
 
 function seriesDatasets(dataset, linear) {
@@ -606,7 +733,10 @@ function seriesDatasets(dataset, linear) {
     return [
       {
         label: "Rate",
-        data: visible.map(({ i }) => (Number.isFinite(stats[i].rate) ? stats[i].rate : null)),
+        data: visible.map(({ i }) => {
+          const v = stats[i].rate;
+          return Number.isFinite(v) && plottable(1, v) ? v : null;
+        }),
         backgroundColor: colors,
         borderColor: colors,
         borderWidth: 0,
@@ -618,15 +748,30 @@ function seriesDatasets(dataset, linear) {
   const isBar = view === "bar";
   const scatter = view === "scatter";
   const pointRadius = scatter ? Math.max(settings.pointSize, 3) : settings.points ? settings.pointSize : 0;
-  // On a linear axis, points are sorted by x so lines run left to right.
-  const order = dataset.x.map((_, i) => i);
+  // On a numeric axis, points are sorted by x so lines run left to right.
+  const order = (isBar ? barIndexList(dataset) : dataset.x.map((_, i) => i)).slice();
   if (linear) order.sort((a, b) => dataset.x[a] - dataset.x[b] || a - b);
-  const pick = (values) => order.map((i) => values[i]);
-  const points = (values) => (linear ? order.map((i) => ({ x: dataset.x[i], y: values[i] })) : values);
+  const xb = resolvedXBounds();
+  const keep = (values) =>
+    order.filter((i) => {
+      if (!plottable(dataset.x[i], values[i])) return false;
+      if (linear && !inXRange(dataset.x[i], xb.min, xb.max)) return false;
+      return true;
+    });
+  const points = (values) => {
+    const idx = keep(values);
+    if (linear) return idx.map((i) => ({ x: dataset.x[i], y: values[i] }));
+    return order.map((i) => (idx.includes(i) ? values[i] : null));
+  };
   const sets = visible.map(({ s, color }) => ({
     label: s.label,
     data: points(s.values),
-    errorBars: errorValues(s) ? pick(errorValues(s)) : null,
+    errorBars: (() => {
+      const err = errorValues(s);
+      if (!err) return null;
+      if (linear) return keep(s.values).map((i) => err[i]);
+      return order.map((i) => (plottable(dataset.x[i], s.values[i]) ? err[i] : null));
+    })(),
     showLine: !scatter,
     borderColor: color,
     backgroundColor: isBar ? color : hexAlpha(color, 0.15),
@@ -646,11 +791,19 @@ function seriesDatasets(dataset, linear) {
     for (const { i, s, color } of visible) {
       const st = stats[i];
       if (!Number.isFinite(st.slope)) continue;
+      const xb = resolvedXBounds();
+      const xs = dataset.x.filter((x) => Number.isFinite(x) && (!xLogOn() || x > 0));
+      const spanMin = Number.isFinite(xb.min) ? xb.min : Math.min(...xs);
+      const spanMax = Number.isFinite(xb.max) ? xb.max : Math.max(...xs);
+      const trendData = linear
+        ? trendlinePoints(st.slope, st.intercept, spanMin, spanMax, { xLog: xLogOn(), yLog: yLogOn() })
+        : points(dataset.x.map((x) => st.slope * x + st.intercept));
+      if (!trendData.length) continue;
       sets.push({
         type: "line",
         label: `${s.label} trend`,
         isTrend: true,
-        data: points(dataset.x.map((x) => st.slope * x + st.intercept)),
+        data: trendData,
         borderColor: color,
         backgroundColor: color,
         borderWidth: Math.max(1, settings.lineWidth - 0.5),
@@ -669,9 +822,10 @@ function seriesDatasets(dataset, linear) {
 
 async function drawChart(dataset) {
   await waitForChart();
-  const linear = usesLinearAxis(dataset);
+  updateAxisNote(dataset);
+  const linear = usesNumericX(dataset);
   const kind = chartKind(linear);
-  const key = `${kind}:${linear}`;
+  const key = `${kind}:${linear}:${xLogOn()}:${yLogOn()}`;
   const data = { labels: chartLabels(dataset, linear), datasets: seriesDatasets(dataset, linear) };
   if (chart && chart.$key !== key) {
     chart.destroy();
@@ -749,6 +903,7 @@ function renderDerived(dataset) {
   els.caption.textContent = currentCaption;
   els.analysis.textContent = currentAnalysis;
   renderStats(dataset, stats);
+  updateAxisNote(dataset);
   return opts;
 }
 
@@ -1017,9 +1172,13 @@ els.seriesOpts.addEventListener("input", (event) => {
   refreshChartStyle();
 });
 for (const input of [
+  els.xMin,
+  els.xMax,
+  els.xLog,
   els.yMin,
   els.yMax,
   els.yZero,
+  els.yLog,
   els.grid,
   els.legend,
   els.smooth,
@@ -1040,7 +1199,10 @@ for (const input of [
     if (parsed.ok) {
       applyLabelDefaults(parsed.dataset);
       renderDerived(parsed.dataset);
+    } else {
+      setAxisNote([resolvedXBounds().error, resolvedYBounds().error].filter(Boolean).join(" "));
     }
+    syncAxisControls();
     refreshChartStyle();
   };
   input.addEventListener("change", apply);

@@ -32,6 +32,13 @@ import {
   sheetCsvUrls,
   summaryParts,
   reportParagraph,
+  parseBound,
+  axisBounds,
+  inXRange,
+  categoryIndices,
+  logHiddenCount,
+  logHiddenMessage,
+  trendlinePoints,
 } from "../src/lab.mjs";
 
 const expectedX = [5, 10, 15, 20, 25, 30];
@@ -600,4 +607,86 @@ test("copied table rounds measured values but not x-values", () => {
   assert.deepEqual(dataTable(dataset), [["Time (min)", "0.25", "0.5"], ["A", "1.23", "2.35"]]);
   assert.deepEqual(dataTable(dataset, { mode: "dp", digits: 0 }), [["Time (min)", "0.25", "0.5"], ["A", "1", "2"]]);
   assert.deepEqual(dataTable(dataset, { mode: "sf", digits: 3 }), [["Time (min)", "0.25", "0.5"], ["A", "1.23", "2.35"]]);
+});
+
+test("axis bounds drop invalid min and max", () => {
+  assert.ok(Number.isNaN(parseBound("")));
+  assert.ok(Number.isNaN(parseBound("  ")));
+  assert.ok(Number.isNaN(parseBound("nope")));
+  assert.equal(parseBound("0"), 0);
+  assert.equal(parseBound(" 12.5 "), 12.5);
+
+  const auto = axisBounds("", "");
+  assert.ok(Number.isNaN(auto.min) && Number.isNaN(auto.max) && auto.error === "");
+
+  const ok = axisBounds("10", "25");
+  assert.equal(ok.min, 10);
+  assert.equal(ok.max, 25);
+  assert.equal(ok.error, "");
+
+  const openMax = axisBounds("10", "");
+  assert.equal(openMax.min, 10);
+  assert.ok(Number.isNaN(openMax.max));
+  assert.equal(openMax.error, "");
+
+  const swapped = axisBounds("25", "10");
+  assert.ok(Number.isNaN(swapped.min) && Number.isNaN(swapped.max));
+  assert.equal(swapped.error, "Min must be less than max.");
+  assert.equal(axisBounds("5", "5").error, "Min must be less than max.");
+
+  const logZero = axisBounds("0", "10", { log: true });
+  assert.ok(Number.isNaN(logZero.min));
+  assert.equal(logZero.max, 10);
+  assert.equal(logZero.error, "Log scale needs a min greater than 0.");
+  assert.equal(axisBounds("", "0", { log: true }).error, "Log scale needs a max greater than 0.");
+  const logOk = axisBounds("1", "100", { log: true });
+  assert.equal(logOk.min, 1);
+  assert.equal(logOk.max, 100);
+  assert.equal(logOk.error, "");
+});
+
+test("category indices keep x-values inside the range", () => {
+  const xs = [0, 5, 15, 30];
+  assert.deepEqual(categoryIndices(xs, NaN, NaN), [0, 1, 2, 3]);
+  assert.deepEqual(categoryIndices(xs, 5, 15), [1, 2]);
+  assert.deepEqual(categoryIndices(xs, 10, NaN), [2, 3]);
+  assert.deepEqual(categoryIndices(xs, NaN, 5), [0, 1]);
+  assert.equal(inXRange(5, 5, 15), true);
+  assert.equal(inXRange(4.9, 5, 15), false);
+});
+
+test("log hidden count and message", () => {
+  const xs = [0, 5, 15];
+  const series = [
+    [0, 2, 4],
+    [1, -1, 3],
+  ];
+  assert.equal(logHiddenCount(xs, series, {}), 0);
+  assert.equal(logHiddenCount(xs, series, { yLog: true }), 2);
+  assert.equal(logHiddenCount(xs, series, { xLog: true }), 2);
+  assert.equal(logHiddenCount(xs, series, { xLog: true, yLog: true }), 3);
+  assert.equal(logHiddenMessage(0), "");
+  assert.equal(logHiddenMessage(1), "Log scale hides 1 value at or below 0.");
+  assert.equal(logHiddenMessage(3), "Log scale hides 3 values at or below 0.");
+});
+
+test("trendline points cover the visible range and skip log-invalid values", () => {
+  const pts = trendlinePoints(2, 1, 0, 10, { samples: 5 });
+  assert.equal(pts.length, 5);
+  assert.equal(pts[0].x, 0);
+  assert.equal(pts[0].y, 1);
+  assert.equal(pts[4].x, 10);
+  assert.equal(pts[4].y, 21);
+
+  const logX = trendlinePoints(1, 0, -5, 10, { xLog: true, samples: 8 });
+  assert.ok(logX.length >= 2);
+  assert.ok(logX.every((p) => p.x > 0));
+  assert.ok(logX[0].x < logX.at(-1).x);
+
+  const logY = trendlinePoints(1, -2, 0, 6, { yLog: true, samples: 7 });
+  assert.ok(logY.every((p) => p.y > 0));
+  assert.ok(logY[0].x >= 2);
+
+  assert.deepEqual(trendlinePoints(1, 0, -4, -1, { xLog: true }), []);
+  assert.deepEqual(trendlinePoints(NaN, 1, 0, 1), []);
 });
