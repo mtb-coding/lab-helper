@@ -35,6 +35,7 @@ const FALLBACK_COLORS = [
 ];
 
 const COLOR_KEYS = Object.keys(NAMED_COLORS).sort((a, b) => b.length - a.length);
+const STORAGE_KEY = "lab-helper-chart-v1";
 
 function colorFor(name, index) {
   const lower = name.trim().toLowerCase();
@@ -43,6 +44,69 @@ function colorFor(name, index) {
     if (new RegExp(`\\b${key}\\b`, "i").test(name)) return NAMED_COLORS[key];
   }
   return FALLBACK_COLORS[index % FALLBACK_COLORS.length];
+}
+
+function defaultSettings() {
+  return {
+    colors: {},
+    hidden: [],
+    yMin: "",
+    yMax: "",
+    startAtZero: false,
+    grid: true,
+    legend: "bottom",
+    smooth: false,
+    points: true,
+    lineWidth: 2,
+    pointSize: 3,
+    fontSize: 12,
+  };
+}
+
+function clampInt(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function loadSettings() {
+  const settings = defaultSettings();
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return settings;
+    const saved = JSON.parse(raw);
+    if (saved && typeof saved.colors === "object" && saved.colors) {
+      for (const [name, color] of Object.entries(saved.colors)) {
+        if (typeof color === "string" && /^#[0-9a-fA-F]{6}$/.test(color)) {
+          settings.colors[name] = color.toLowerCase();
+        }
+      }
+    }
+    if (Array.isArray(saved.hidden)) {
+      settings.hidden = saved.hidden.filter((name) => typeof name === "string");
+    }
+    if (typeof saved.yMin === "string" || typeof saved.yMin === "number") settings.yMin = String(saved.yMin);
+    if (typeof saved.yMax === "string" || typeof saved.yMax === "number") settings.yMax = String(saved.yMax);
+    if (typeof saved.startAtZero === "boolean") settings.startAtZero = saved.startAtZero;
+    if (typeof saved.grid === "boolean") settings.grid = saved.grid;
+    if (["top", "bottom", "right", "off"].includes(saved.legend)) settings.legend = saved.legend;
+    if (typeof saved.smooth === "boolean") settings.smooth = saved.smooth;
+    if (typeof saved.points === "boolean") settings.points = saved.points;
+    settings.lineWidth = clampInt(saved.lineWidth, 1, 8, 2);
+    settings.pointSize = clampInt(saved.pointSize, 0, 16, 3);
+    settings.fontSize = clampInt(saved.fontSize, 8, 24, 12);
+  } catch {
+    return defaultSettings();
+  }
+  return settings;
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Storage may be blocked; keep using in-memory settings.
+  }
 }
 
 const els = {
@@ -55,6 +119,18 @@ const els = {
   typeBar: document.getElementById("type-bar"),
   download: document.getElementById("download"),
   canvas: document.getElementById("chart"),
+  seriesOpts: document.getElementById("series-opts"),
+  yMin: document.getElementById("y-min"),
+  yMax: document.getElementById("y-max"),
+  yZero: document.getElementById("y-zero"),
+  grid: document.getElementById("grid"),
+  legend: document.getElementById("legend"),
+  smooth: document.getElementById("smooth"),
+  points: document.getElementById("points"),
+  lineWidth: document.getElementById("line-width"),
+  pointSize: document.getElementById("point-size"),
+  fontSize: document.getElementById("font-size"),
+  resetChart: document.getElementById("reset-chart"),
   statsBody: document.querySelector("#stats tbody"),
   rateHead: document.getElementById("rate-head"),
   summary: document.getElementById("summary"),
@@ -65,6 +141,80 @@ let chart = null;
 let chartType = "line";
 let xLabelTouched = false;
 let currentSummary = "";
+let lastSeriesKey = "";
+let settings = loadSettings();
+
+function seriesColor(name, index) {
+  return settings.colors[name] || colorFor(name, index);
+}
+
+function parseBound(raw) {
+  const s = String(raw).trim();
+  if (s === "") return NaN;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function fillOptionInputs() {
+  els.yMin.value = settings.yMin;
+  els.yMax.value = settings.yMax;
+  els.yZero.checked = settings.startAtZero;
+  els.grid.checked = settings.grid;
+  els.legend.value = settings.legend;
+  els.smooth.checked = settings.smooth;
+  els.points.checked = settings.points;
+  els.lineWidth.value = String(settings.lineWidth);
+  els.pointSize.value = String(settings.pointSize);
+  els.fontSize.value = String(settings.fontSize);
+}
+
+function readOptionInputs() {
+  settings.yMin = els.yMin.value.trim();
+  settings.yMax = els.yMax.value.trim();
+  settings.startAtZero = els.yZero.checked;
+  settings.grid = els.grid.checked;
+  settings.legend = els.legend.value;
+  settings.smooth = els.smooth.checked;
+  settings.points = els.points.checked;
+  settings.lineWidth = clampInt(els.lineWidth.value, 1, 8, 2);
+  settings.pointSize = clampInt(els.pointSize.value, 0, 16, 3);
+  settings.fontSize = clampInt(els.fontSize.value, 8, 24, 12);
+  els.lineWidth.value = String(settings.lineWidth);
+  els.pointSize.value = String(settings.pointSize);
+  els.fontSize.value = String(settings.fontSize);
+  saveSettings();
+}
+
+function renderSeriesOptions(dataset) {
+  const key = dataset.series.map((s) => s.label).join("\n");
+  if (key === lastSeriesKey) return;
+  lastSeriesKey = key;
+  els.seriesOpts.replaceChildren();
+  for (const [i, s] of dataset.series.entries()) {
+    const row = document.createElement("div");
+    row.className = "series-row";
+
+    const color = document.createElement("input");
+    color.type = "color";
+    color.value = seriesColor(s.label, i);
+    color.dataset.name = s.label;
+    color.dataset.role = "color";
+    color.setAttribute("aria-label", `${s.label} color`);
+
+    const vis = document.createElement("input");
+    vis.type = "checkbox";
+    vis.checked = !settings.hidden.includes(s.label);
+    vis.dataset.name = s.label;
+    vis.dataset.role = "vis";
+    vis.setAttribute("aria-label", `Show ${s.label}`);
+
+    const name = document.createElement("span");
+    name.textContent = s.label;
+
+    row.append(color, vis, name);
+    els.seriesOpts.append(row);
+  }
+}
 
 function setChartType(type) {
   chartType = type;
@@ -92,6 +242,8 @@ function clearResults() {
     chart.data.datasets = [];
     chart.update();
   }
+  lastSeriesKey = "";
+  els.seriesOpts.replaceChildren();
   els.statsBody.replaceChildren();
   els.rateHead.textContent = "Rate";
   currentSummary = "";
@@ -119,20 +271,40 @@ function waitForChart() {
 
 function chartOptions() {
   const title = els.title.value.trim();
+  const fontSize = settings.fontSize;
+  const gridColor = "rgba(17, 17, 17, 0.08)";
+  const yMin = parseBound(settings.yMin);
+  const yMax = parseBound(settings.yMax);
+  const boundsOk = !(Number.isFinite(yMin) && Number.isFinite(yMax) && yMin >= yMax);
+  const yScale = {
+    title: {
+      display: Boolean(els.ylabel.value.trim()),
+      text: els.ylabel.value.trim(),
+      color: "#111",
+      font: { size: fontSize },
+    },
+    ticks: { color: "#111", font: { size: fontSize } },
+    grid: { display: settings.grid, color: gridColor },
+    beginAtZero: settings.startAtZero && !Number.isFinite(yMin),
+  };
+  if (boundsOk && Number.isFinite(yMin)) yScale.min = yMin;
+  if (boundsOk && Number.isFinite(yMax)) yScale.max = yMax;
+
   return {
     responsive: true,
     maintainAspectRatio: false,
     animation: { duration: 200 },
     plugins: {
       legend: {
-        position: "bottom",
-        labels: { boxWidth: 12, padding: 16, color: "#111" },
+        display: settings.legend !== "off",
+        position: settings.legend === "off" ? "bottom" : settings.legend,
+        labels: { boxWidth: 12, padding: Math.max(8, fontSize), color: "#111", font: { size: fontSize } },
       },
       title: {
         display: Boolean(title),
         text: title,
         color: "#111",
-        font: { size: 16, weight: "600" },
+        font: { size: fontSize + 2, weight: "600" },
         padding: { bottom: 8 },
       },
     },
@@ -142,40 +314,33 @@ function chartOptions() {
           display: Boolean(els.xlabel.value.trim()),
           text: els.xlabel.value.trim(),
           color: "#111",
+          font: { size: fontSize },
         },
-        ticks: { color: "#111" },
-        grid: { color: "rgba(17, 17, 17, 0.08)" },
+        ticks: { color: "#111", font: { size: fontSize } },
+        grid: { display: settings.grid, color: gridColor },
       },
-      y: {
-        title: {
-          display: Boolean(els.ylabel.value.trim()),
-          text: els.ylabel.value.trim(),
-          color: "#111",
-        },
-        ticks: { color: "#111" },
-        grid: { color: "rgba(17, 17, 17, 0.08)" },
-        beginAtZero: false,
-      },
+      y: yScale,
     },
   };
 }
 
 function seriesDatasets(dataset) {
-  return dataset.series.map((s, i) => {
-    const color = colorFor(s.label, i);
-    return {
+  const pointRadius = settings.points ? settings.pointSize : 0;
+  return dataset.series
+    .map((s, i) => ({ s, i, color: seriesColor(s.label, i) }))
+    .filter(({ s }) => !settings.hidden.includes(s.label))
+    .map(({ s, color }) => ({
       label: s.label,
       data: s.values,
       borderColor: color,
       backgroundColor: chartType === "bar" ? color : hexAlpha(color, 0.15),
       pointBackgroundColor: color,
       pointBorderColor: color,
-      borderWidth: 2,
-      pointRadius: 3,
-      pointHoverRadius: 5,
-      tension: 0.15,
-    };
-  });
+      borderWidth: settings.lineWidth,
+      pointRadius,
+      pointHoverRadius: settings.points ? Math.max(pointRadius + 2, 4) : 0,
+      tension: settings.smooth ? 0.35 : 0,
+    }));
 }
 
 function hexAlpha(hex, alpha) {
@@ -247,6 +412,7 @@ async function refresh() {
   currentSummary = summarize(result.dataset, stats);
   els.summary.textContent = currentSummary;
   renderStats(stats, rateUnit(els.xlabel.value || result.dataset.xLabel));
+  renderSeriesOptions(result.dataset);
   await drawChart(result.dataset);
 }
 
@@ -261,6 +427,18 @@ function refreshChartStyle() {
   chart.data.datasets = seriesDatasets(parsed.dataset);
   chart.options = chartOptions();
   chart.update();
+}
+
+function resetChartSettings() {
+  settings = defaultSettings();
+  lastSeriesKey = "";
+  fillOptionInputs();
+  saveSettings();
+  const parsed = parseData(els.data.value);
+  if (parsed.ok) {
+    renderSeriesOptions(parsed.dataset);
+    refreshChartStyle();
+  }
 }
 
 async function downloadPng() {
@@ -332,6 +510,46 @@ els.download.addEventListener("click", () => {
 els.copy.addEventListener("click", () => {
   copySummary();
 });
+els.seriesOpts.addEventListener("input", (event) => {
+  const target = event.target;
+  const name = target.dataset.name;
+  if (!name) return;
+  if (target.dataset.role === "color") {
+    settings.colors[name] = target.value;
+  } else if (target.dataset.role === "vis") {
+    const hidden = new Set(settings.hidden);
+    if (target.checked) hidden.delete(name);
+    else hidden.add(name);
+    settings.hidden = [...hidden];
+  }
+  saveSettings();
+  refreshChartStyle();
+});
+for (const input of [
+  els.yMin,
+  els.yMax,
+  els.yZero,
+  els.grid,
+  els.legend,
+  els.smooth,
+  els.points,
+  els.lineWidth,
+  els.pointSize,
+  els.fontSize,
+]) {
+  input.addEventListener("change", () => {
+    readOptionInputs();
+    refreshChartStyle();
+  });
+  input.addEventListener("input", () => {
+    readOptionInputs();
+    refreshChartStyle();
+  });
+}
+els.resetChart.addEventListener("click", () => {
+  resetChartSettings();
+});
 
+fillOptionInputs();
 els.data.value = EXAMPLE;
 refresh();

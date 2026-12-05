@@ -35,6 +35,36 @@
         <div class="chart-wrap">
           <canvas id="chart"></canvas>
         </div>
+        <details class="customize">
+          <summary>Customize</summary>
+          <div class="customize-body">
+            <div id="series-opts" class="series-opts"></div>
+            <div class="opt-row">
+              <label>Y min <input id="y-min" type="number" step="any" inputmode="decimal"></label>
+              <label>Y max <input id="y-max" type="number" step="any" inputmode="decimal"></label>
+              <label><input id="y-zero" type="checkbox"> Start at 0</label>
+            </div>
+            <div class="opt-row">
+              <label><input id="grid" type="checkbox" checked> Grid</label>
+              <label>Legend
+                <select id="legend">
+                  <option value="bottom" selected>Bottom</option>
+                  <option value="top">Top</option>
+                  <option value="right">Right</option>
+                  <option value="off">Off</option>
+                </select>
+              </label>
+              <label><input id="smooth" type="checkbox"> Smooth</label>
+              <label><input id="points" type="checkbox" checked> Points</label>
+            </div>
+            <div class="opt-row">
+              <label>Width <input id="line-width" type="number" min="1" max="8" step="1" value="2"></label>
+              <label>Size <input id="point-size" type="number" min="0" max="16" step="1" value="3"></label>
+              <label>Font <input id="font-size" type="number" min="8" max="24" step="1" value="12"></label>
+            </div>
+            <button type="button" id="reset-chart" class="btn">Reset</button>
+          </div>
+        </details>
       </section>
 
       <section aria-labelledby="stats-heading">
