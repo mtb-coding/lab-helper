@@ -10,7 +10,9 @@ export const EXAMPLE = [
 ].join("\n");
 
 const TINY = 1e-9;
-const LEVEL_FRAC = 0.05;
+const LEVEL_FRAC = 0.01;
+const LEVEL_ABS = 0.05;
+const SLOW_FRAC = 0.05;
 
 export function parseNumber(raw) {
   const s = String(raw).trim();
@@ -272,9 +274,18 @@ function listNames(names) {
 }
 
 /**
- * Earliest x-value from which every remaining interval change is at most
- * 5% of that condition's range (or a tiny absolute amount). Returns null
- * when the series is constant or never levels off.
+ * Tolerance for an interval change that is treated as essentially zero:
+ * the smaller of 1% of the condition's range and 0.05, but never zero.
+ */
+export function levelTolerance(range) {
+  if (!(range > 0)) return TINY;
+  return Math.min(LEVEL_FRAC * range, LEVEL_ABS);
+}
+
+/**
+ * Earliest x-value from which every remaining interval change is
+ * essentially zero. Returns null when the series is constant or never
+ * levels off.
  */
 export function levelOffX(dataset, series) {
   const values = series.values;
@@ -282,7 +293,7 @@ export function levelOffX(dataset, series) {
   if (values.length < 2) return null;
   const range = Math.max(...values) - Math.min(...values);
   if (range <= TINY) return null;
-  const thresh = Math.max(LEVEL_FRAC * range, TINY);
+  const thresh = levelTolerance(range);
   for (let i = 0; i <= values.length - 2; i++) {
     let flat = true;
     for (let j = i; j < values.length - 1; j++) {
@@ -292,6 +303,43 @@ export function levelOffX(dataset, series) {
       }
     }
     if (flat) return xs[i];
+  }
+  return null;
+}
+
+/**
+ * Earliest x-value after which remaining increases are all small relative
+ * to the condition's range (at most 5%), but the series is still rising
+ * and has not leveled off. Returns null when that does not apply.
+ */
+export function increaseSlowdown(dataset, series) {
+  const values = series.values;
+  const xs = dataset.x;
+  if (values.length < 3) return null;
+  if (isConstant(values)) return null;
+  if (levelOffX(dataset, series) != null) return null;
+  const range = Math.max(...values) - Math.min(...values);
+  const flat = levelTolerance(range);
+  const slow = Math.max(SLOW_FRAC * range, flat);
+  const last = values[values.length - 1];
+  const xLast = xs[xs.length - 1];
+
+  for (let i = 1; i <= values.length - 2; i++) {
+    let allSlow = true;
+    for (let j = i; j < values.length - 1; j++) {
+      if (Math.abs(values[j + 1] - values[j]) > slow) {
+        allSlow = false;
+        break;
+      }
+    }
+    if (!allSlow) continue;
+    if (last - values[i] <= flat) continue;
+    let earlierMax = 0;
+    for (let j = 0; j < i; j++) {
+      earlierMax = Math.max(earlierMax, values[j + 1] - values[j]);
+    }
+    if (earlierMax <= slow) continue;
+    return { after: xs[i], last: xLast };
   }
   return null;
 }
@@ -399,6 +447,33 @@ export function summarize(dataset, stats) {
     sentences.push(
       `${listNames(group.names)} leveled off at ${formatNumber(group.at)}.`,
     );
+  }
+
+  const slowed = [];
+  for (const s of dataset.series) {
+    const point = increaseSlowdown(dataset, s);
+    if (point) slowed.push({ label: s.label, ...point });
+  }
+  const bySlow = [];
+  for (const item of slowed) {
+    const existing = bySlow.find(
+      (g) => nearlyEqual(g.after, item.after) && nearlyEqual(g.last, item.last),
+    );
+    if (existing) existing.names.push(item.label);
+    else bySlow.push({ after: item.after, last: item.last, names: [item.label] });
+  }
+  for (const group of bySlow) {
+    const after = formatNumber(group.after);
+    const last = formatNumber(group.last);
+    if (group.names.length === 1) {
+      sentences.push(
+        `${group.names[0]}'s increase slowed after ${after} but was still rising at ${last}.`,
+      );
+    } else {
+      sentences.push(
+        `${listNames(group.names)} had increases that slowed after ${after} but were still rising at ${last}.`,
+      );
+    }
   }
 
   return sentences.join(" ");

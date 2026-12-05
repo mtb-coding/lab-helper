@@ -8,6 +8,8 @@ import {
   formatNumber,
   rateUnit,
   levelOffX,
+  levelTolerance,
+  increaseSlowdown,
 } from "../src/lab.mjs";
 
 const expectedX = [5, 10, 15, 20, 25, 30];
@@ -174,14 +176,43 @@ test("summary sentences for the example cover each required claim", () => {
 
   assert.equal(
     text,
-    "Yellow had the highest final value, at 10. Dark had the lowest final value, at 0. Blue had the highest mean, at 7.37. Yellow had the fastest overall rate of change, at 0.36 per min. Yellow had the fastest single-interval increase, rising by 5.3 between 5 and 10. Dark stayed constant. Red and Green leveled off at 20. Blue leveled off at 25.",
+    "Yellow had the highest final value, at 10. Dark had the lowest final value, at 0. Blue had the highest mean, at 7.37. Yellow had the fastest overall rate of change, at 0.36 per min. Yellow had the fastest single-interval increase, rising by 5.3 between 5 and 10. Dark stayed constant. Red leveled off at 20. Blue leveled off at 25. Green's increase slowed after 20 but was still rising at 30.",
   );
 
-  assert.equal(levelOffX(dataset, dataset.series[1]), null); // Yellow
-  assert.equal(levelOffX(dataset, dataset.series[2]), 20); // Red
-  assert.equal(levelOffX(dataset, dataset.series[3]), 20); // Green
-  assert.equal(levelOffX(dataset, dataset.series[4]), 25); // Blue
-  assert.equal(levelOffX(dataset, dataset.series[0]), null); // Dark, constant
+  const byLabel = Object.fromEntries(dataset.series.map((s) => [s.label, s]));
+  assert.equal(levelOffX(dataset, byLabel.Yellow), null);
+  assert.equal(levelOffX(dataset, byLabel.Red), 20);
+  assert.equal(levelOffX(dataset, byLabel.Green), null);
+  assert.equal(levelOffX(dataset, byLabel.Blue), 25);
+  assert.equal(levelOffX(dataset, byLabel.Dark), null);
+  assert.equal(increaseSlowdown(dataset, byLabel.Green).after, 20);
+  assert.equal(increaseSlowdown(dataset, byLabel.Green).last, 30);
+  assert.equal(increaseSlowdown(dataset, byLabel.Yellow), null);
+  assert.equal(increaseSlowdown(dataset, byLabel.Red), null);
+  assert.equal(increaseSlowdown(dataset, byLabel.Blue), null);
+});
+
+test("level-off treats only essentially zero remaining change as flat", () => {
+  // 1% of a range of 7 is 0.07, and min(0.07, 0.05) is 0.05.
+  assert.equal(levelTolerance(7), 0.05);
+  assert.equal(levelTolerance(2), 0.02);
+
+  // A 0.04 suffix is within 0.05 and counts as leveled off.
+  const almostFlat = parseData("x,1,2,3,4\nA,0,10,10.04,10.04");
+  assert.equal(almostFlat.ok, true);
+  assert.equal(levelOffX(almostFlat.dataset, almostFlat.dataset.series[0]), 2);
+
+  // A 0.06 suffix is above 0.05, so it has not leveled off.
+  const stillUp = parseData("x,1,2,3,4\nA,0,10,10.06,10.12");
+  assert.equal(stillUp.ok, true);
+  assert.equal(levelOffX(stillUp.dataset, stillUp.dataset.series[0]), null);
+  const slow = increaseSlowdown(stillUp.dataset, stillUp.dataset.series[0]);
+  assert.equal(slow.after, 2);
+  assert.equal(slow.last, 4);
+  assert.match(
+    summarize(stillUp.dataset, computeStats(stillUp.dataset)),
+    /A's increase slowed after 2 but was still rising at 4/,
+  );
 });
 
 test("summary handles ties, a single condition, and no increases", () => {
