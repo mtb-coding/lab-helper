@@ -6,7 +6,11 @@ import {
   summarize,
   formatNumber,
   formatR2,
-  rateUnit,
+  unitFromLabel,
+  isNumericAxis,
+  figureCaption,
+  reportParagraph,
+  sheetCsvUrls,
   dataTable,
   toTSV,
   toHTML,
@@ -49,7 +53,8 @@ const FALLBACK_COLORS = [
 const COLOR_KEYS = Object.keys(NAMED_COLORS).sort((a, b) => b.length - a.length);
 const SETTINGS_KEY = "lab-helper-chart-v1";
 const SAVES_KEY = "lab-helper-saves-v1";
-const VIEWS = ["line", "bar", "rate"];
+const VIEWS = ["line", "bar", "scatter", "rate"];
+const X_TICK_FORMAT = { mode: "dp", digits: 6 };
 
 function colorFor(name, index) {
   const lower = name.trim().toLowerCase();
@@ -76,6 +81,10 @@ function defaultSettings() {
     fontSize: 12,
     errorBars: "off",
     trend: false,
+    xUnit: "",
+    yUnit: "",
+    roundMode: "dp",
+    digits: 2,
   };
 }
 
@@ -83,6 +92,10 @@ function clampInt(value, min, max, fallback) {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function clampDigits(mode, value) {
+  return clampInt(value, mode === "sf" ? 1 : 0, 8, mode === "sf" ? 3 : 2);
 }
 
 function sanitizeSettings(saved) {
@@ -107,6 +120,10 @@ function sanitizeSettings(saved) {
   if (typeof saved.points === "boolean") settings.points = saved.points;
   if (["off", "sd", "se"].includes(saved.errorBars)) settings.errorBars = saved.errorBars;
   if (typeof saved.trend === "boolean") settings.trend = saved.trend;
+  if (typeof saved.xUnit === "string") settings.xUnit = saved.xUnit.trim().slice(0, 24);
+  if (typeof saved.yUnit === "string") settings.yUnit = saved.yUnit.trim().slice(0, 24);
+  if (saved.roundMode === "sf") settings.roundMode = "sf";
+  settings.digits = clampDigits(settings.roundMode, saved.digits ?? settings.digits);
   settings.lineWidth = clampInt(saved.lineWidth, 1, 8, 2);
   settings.pointSize = clampInt(saved.pointSize, 0, 16, 3);
   settings.fontSize = clampInt(saved.fontSize, 8, 24, 12);
@@ -142,6 +159,7 @@ const els = {
   ylabel: document.getElementById("ylabel"),
   typeLine: document.getElementById("type-line"),
   typeBar: document.getElementById("type-bar"),
+  typeScatter: document.getElementById("type-scatter"),
   typeRate: document.getElementById("type-rate"),
   download: document.getElementById("download"),
   canvas: document.getElementById("chart"),
@@ -158,19 +176,32 @@ const els = {
   fontSize: document.getElementById("font-size"),
   errorBars: document.getElementById("error-bars"),
   trend: document.getElementById("trend"),
+  xUnit: document.getElementById("x-unit"),
+  yUnit: document.getElementById("y-unit"),
+  roundMode: document.getElementById("round-mode"),
+  digits: document.getElementById("digits"),
+  importUrl: document.getElementById("import-url"),
+  importBtn: document.getElementById("import-btn"),
+  importStatus: document.getElementById("import-status"),
   resetChart: document.getElementById("reset-chart"),
   statsHead: document.getElementById("stats-head"),
   statsBody: document.querySelector("#stats tbody"),
   copyTable: document.getElementById("copy-table"),
   summary: document.getElementById("summary"),
   copy: document.getElementById("copy"),
+  caption: document.getElementById("caption"),
+  analysis: document.getElementById("analysis"),
+  copyCaption: document.getElementById("copy-caption"),
+  copyAnalysis: document.getElementById("copy-analysis"),
 };
 
-const viewButtons = { line: els.typeLine, bar: els.typeBar, rate: els.typeRate };
+const viewButtons = { line: els.typeLine, bar: els.typeBar, scatter: els.typeScatter, rate: els.typeRate };
 
 let chart = null;
 let view = "line";
 let currentSummary = "";
+let currentCaption = "";
+let currentAnalysis = "";
 let lastSeriesKey = "";
 let settings = loadSettings();
 
@@ -194,10 +225,31 @@ function showLabels() {
   els.ylabel.value = slot.y;
 }
 
+// A blank unit setting falls back to the "(unit)" at the end of the axis label.
+function effectiveUnits(dataset) {
+  const xLabel = labels.chart.x || (dataset ? dataset.xLabel : "");
+  return {
+    xUnit: settings.xUnit.trim() || unitFromLabel(xLabel),
+    yUnit: settings.yUnit.trim() || unitFromLabel(labels.chart.y),
+  };
+}
+
+function textOptions(dataset) {
+  return { format: { mode: settings.roundMode, digits: settings.digits }, ...effectiveUnits(dataset) };
+}
+
+function roundValue(v) {
+  return formatNumber(v, { mode: settings.roundMode, digits: settings.digits });
+}
+
+function rateLabel({ xUnit, yUnit }) {
+  return `${yUnit}/${xUnit || "unit"}`;
+}
+
 function applyLabelDefaults(dataset) {
   if (!labels.chart.xTouched) labels.chart.x = dataset.xLabel;
   if (!labels.rate.xTouched) labels.rate.x = "Condition";
-  if (!labels.rate.yTouched) labels.rate.y = `Rate (/${rateUnit(labels.chart.x || dataset.xLabel)})`;
+  if (!labels.rate.yTouched) labels.rate.y = `Rate (${rateLabel(effectiveUnits(dataset))})`;
 }
 
 function seriesColor(name, index) {
@@ -225,6 +277,15 @@ function fillOptionInputs() {
   els.fontSize.value = String(settings.fontSize);
   els.errorBars.value = settings.errorBars;
   els.trend.checked = settings.trend;
+  els.xUnit.value = settings.xUnit;
+  els.yUnit.value = settings.yUnit;
+  els.roundMode.value = settings.roundMode;
+  els.digits.value = String(settings.digits);
+  syncDigitsBounds();
+}
+
+function syncDigitsBounds() {
+  els.digits.min = settings.roundMode === "sf" ? "1" : "0";
 }
 
 function readOptionInputs() {
@@ -240,10 +301,22 @@ function readOptionInputs() {
   settings.fontSize = clampInt(els.fontSize.value, 8, 24, 12);
   settings.errorBars = els.errorBars.value;
   settings.trend = els.trend.checked;
+  settings.xUnit = els.xUnit.value.trim().slice(0, 24);
+  settings.yUnit = els.yUnit.value.trim().slice(0, 24);
+  settings.roundMode = els.roundMode.value === "sf" ? "sf" : "dp";
+  settings.digits = clampDigits(settings.roundMode, els.digits.value);
+  syncDigitsBounds();
   els.lineWidth.value = String(settings.lineWidth);
   els.pointSize.value = String(settings.pointSize);
   els.fontSize.value = String(settings.fontSize);
   saveSettings();
+}
+
+function showUnitHints(dataset) {
+  const { xUnit, yUnit } = effectiveUnits(dataset);
+  els.xUnit.placeholder = unitFromLabel(labels.chart.x || (dataset ? dataset.xLabel : "")) || "none";
+  els.yUnit.placeholder = unitFromLabel(labels.chart.y) || "none";
+  return { xUnit, yUnit };
 }
 
 function renderSeriesOptions(dataset) {
@@ -282,6 +355,8 @@ function setView(next) {
   for (const [name, button] of Object.entries(viewButtons)) {
     button.setAttribute("aria-pressed", String(name === view));
   }
+  els.points.disabled = view === "scatter";
+  els.smooth.disabled = view === "scatter";
   showLabels();
 }
 
@@ -310,7 +385,11 @@ function clearResults() {
   els.statsHead.replaceChildren();
   els.statsBody.replaceChildren();
   currentSummary = "";
+  currentCaption = "";
+  currentAnalysis = "";
   els.summary.textContent = "";
+  els.caption.textContent = "";
+  els.analysis.textContent = "";
 }
 
 function waitForChart() {
@@ -352,7 +431,8 @@ const errorBarPlugin = {
       ctx.lineWidth = 1.5;
       meta.data.forEach((el, i) => {
         const err = ds.errorBars[i];
-        const v = ds.data[i];
+        const raw = ds.data[i];
+        const v = raw !== null && typeof raw === "object" ? raw.y : raw;
         if (!Number.isFinite(err) || !Number.isFinite(v) || err <= 0) return;
         const half = isBar ? Math.min(6, (el.width || 12) / 3) : 4;
         const top = yScale.getPixelForValue(v + err);
@@ -396,8 +476,19 @@ function errorExtent(dataset) {
   return Number.isFinite(min) ? { min, max } : null;
 }
 
-function chartOptions(dataset) {
+// Line and scatter views use a linear x axis when every x-value is numeric.
+function usesLinearAxis(dataset) {
+  return (view === "line" || view === "scatter") && isNumericAxis(dataset.x);
+}
+
+function chartKind(linear) {
+  if (view === "bar" || view === "rate") return "bar";
+  return view === "scatter" && linear ? "scatter" : "line";
+}
+
+function chartOptions(dataset, linear) {
   const rate = view === "rate";
+  const { xUnit, yUnit } = effectiveUnits(dataset);
   const slot = labelSlot();
   const title = slot.title.trim();
   const xText = slot.x.trim();
@@ -409,7 +500,7 @@ function chartOptions(dataset) {
   const boundsOk = !(Number.isFinite(yMin) && Number.isFinite(yMax) && yMin >= yMax);
   const yScale = {
     title: { display: Boolean(yText), text: yText, color: "#111", font: { size: fontSize } },
-    ticks: { color: "#111", font: { size: fontSize } },
+    ticks: { color: "#111", font: { size: fontSize }, callback: (v) => roundValue(v) },
     grid: { display: settings.grid, color: gridColor },
     beginAtZero: rate || (settings.startAtZero && !Number.isFinite(yMin)),
   };
@@ -421,11 +512,36 @@ function chartOptions(dataset) {
     if (!Number.isFinite(yMin)) yScale.suggestedMin = extent.min;
   }
 
+  const xScale = {
+    title: { display: Boolean(xText), text: xText, color: "#111", font: { size: fontSize } },
+    ticks: { color: "#111", font: { size: fontSize } },
+    grid: { display: settings.grid, color: gridColor },
+  };
+  if (linear) {
+    xScale.type = "linear";
+    xScale.ticks.callback = (v) => formatNumber(v, X_TICK_FORMAT);
+  }
+
+  const withUnit = (text, unit) => (unit ? `${text} ${unit}` : text);
+  const tooltip = {
+    filter: (item) => !item.dataset.isTrend,
+    callbacks: {
+      label: (item) =>
+        rate
+          ? `${item.label}: ${withUnit(roundValue(item.parsed.y), yUnit)} per ${xUnit || "unit"}`
+          : `${item.dataset.label}: ${withUnit(roundValue(item.parsed.y), yUnit)}`,
+    },
+  };
+  if (linear) {
+    tooltip.callbacks.title = (items) => withUnit(formatNumber(items[0].parsed.x, X_TICK_FORMAT), xUnit);
+  }
+
   return {
     responsive: true,
     maintainAspectRatio: false,
     animation: { duration: 200 },
     plugins: {
+      tooltip,
       legend: {
         display: settings.legend !== "off" && !rate,
         position: settings.legend === "off" ? "bottom" : settings.legend,
@@ -445,14 +561,7 @@ function chartOptions(dataset) {
         padding: { bottom: 8 },
       },
     },
-    scales: {
-      x: {
-        title: { display: Boolean(xText), text: xText, color: "#111", font: { size: fontSize } },
-        ticks: { color: "#111", font: { size: fontSize } },
-        grid: { display: settings.grid, color: gridColor },
-      },
-      y: yScale,
-    },
+    scales: { x: xScale, y: yScale },
   };
 }
 
@@ -464,12 +573,13 @@ function hexAlpha(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-function chartLabels(dataset) {
+function chartLabels(dataset, linear) {
   if (view === "rate") return visibleSeries(dataset).map(({ s }) => s.label);
+  if (linear) return undefined;
   return dataset.x.map((x) => formatNumber(x));
 }
 
-function seriesDatasets(dataset) {
+function seriesDatasets(dataset, linear) {
   const visible = visibleSeries(dataset);
   if (view === "rate") {
     const stats = computeStats(dataset);
@@ -486,19 +596,26 @@ function seriesDatasets(dataset) {
   }
 
   const isBar = view === "bar";
-  const pointRadius = settings.points ? settings.pointSize : 0;
+  const scatter = view === "scatter";
+  const pointRadius = scatter ? Math.max(settings.pointSize, 3) : settings.points ? settings.pointSize : 0;
+  // On a linear axis, points are sorted by x so lines run left to right.
+  const order = dataset.x.map((_, i) => i);
+  if (linear) order.sort((a, b) => dataset.x[a] - dataset.x[b] || a - b);
+  const pick = (values) => order.map((i) => values[i]);
+  const points = (values) => (linear ? order.map((i) => ({ x: dataset.x[i], y: values[i] })) : values);
   const sets = visible.map(({ s, color }) => ({
     label: s.label,
-    data: s.values,
-    errorBars: errorValues(s),
+    data: points(s.values),
+    errorBars: errorValues(s) ? pick(errorValues(s)) : null,
+    showLine: !scatter,
     borderColor: color,
     backgroundColor: isBar ? color : hexAlpha(color, 0.15),
     pointBackgroundColor: color,
     pointBorderColor: color,
     borderWidth: settings.lineWidth,
     pointRadius,
-    pointHoverRadius: settings.points ? Math.max(pointRadius + 2, 4) : 0,
-    tension: settings.smooth ? 0.35 : 0,
+    pointHoverRadius: pointRadius > 0 ? Math.max(pointRadius + 2, 4) : 0,
+    tension: settings.smooth && !scatter ? 0.35 : 0,
   }));
 
   if (settings.trend) {
@@ -510,7 +627,7 @@ function seriesDatasets(dataset) {
         type: "line",
         label: `${s.label} trend`,
         isTrend: true,
-        data: dataset.x.map((x) => st.slope * x + st.intercept),
+        data: points(dataset.x.map((x) => st.slope * x + st.intercept)),
         borderColor: color,
         backgroundColor: color,
         borderWidth: Math.max(1, settings.lineWidth - 0.5),
@@ -527,32 +644,37 @@ function seriesDatasets(dataset) {
 
 async function drawChart(dataset) {
   await waitForChart();
-  const kind = view === "line" ? "line" : "bar";
-  const data = { labels: chartLabels(dataset), datasets: seriesDatasets(dataset) };
-  if (chart && chart.config.type !== kind) {
+  const linear = usesLinearAxis(dataset);
+  const kind = chartKind(linear);
+  const key = `${kind}:${linear}`;
+  const data = { labels: chartLabels(dataset, linear), datasets: seriesDatasets(dataset, linear) };
+  if (chart && chart.$key !== key) {
     chart.destroy();
     chart = null;
   }
   if (chart) {
     chart.data = data;
-    chart.options = chartOptions(dataset);
+    chart.options = chartOptions(dataset, linear);
     chart.update();
     return;
   }
   chart = new window.Chart(els.canvas, {
     type: kind,
     data,
-    options: chartOptions(dataset),
+    options: chartOptions(dataset, linear),
     plugins: [errorBarPlugin],
   });
+  chart.$key = key;
+  chart.$linear = linear;
 }
 
 function renderStats(dataset, stats) {
   const showN = dataset.series.some((s) => s.n > 1);
-  const unit = rateUnit(labels.chart.x || dataset.xLabel);
+  const units = effectiveUnits(dataset);
+  const withUnit = (name) => (units.yUnit ? `${name} (${units.yUnit})` : name);
   const heads = ["Condition"];
   if (showN) heads.push("n");
-  heads.push("Mean", "Min", "Max", "Range", `Rate (/${unit})`);
+  heads.push(withUnit("Mean"), withUnit("Min"), withUnit("Max"), withUnit("Range"), `Rate (${rateLabel(units)})`);
   if (settings.trend) heads.push("Fit", "R²");
 
   els.statsHead.replaceChildren();
@@ -569,11 +691,11 @@ function renderStats(dataset, stats) {
     const cells = [row.label];
     if (showN) cells.push(String(row.n));
     cells.push(
-      formatNumber(row.mean),
-      formatNumber(row.min),
-      formatNumber(row.max),
-      formatNumber(row.range),
-      formatNumber(row.rate),
+      roundValue(row.mean),
+      roundValue(row.min),
+      roundValue(row.max),
+      roundValue(row.range),
+      roundValue(row.rate),
     );
     if (settings.trend) cells.push(row.equation || "—", formatR2(row.r2));
     cells.forEach((value, i) => {
@@ -584,6 +706,25 @@ function renderStats(dataset, stats) {
     });
     els.statsBody.append(tr);
   }
+}
+
+// Everything computed from the data and the label, unit and rounding settings.
+function renderDerived(dataset) {
+  const stats = computeStats(dataset);
+  const opts = showUnitHints(dataset);
+  const textOpts = textOptions(dataset);
+  currentSummary = summarize(dataset, stats, textOpts);
+  currentCaption = figureCaption(labels.chart.y, labels.chart.x);
+  currentAnalysis = reportParagraph(dataset, stats, {
+    ...textOpts,
+    xLabel: labels.chart.x,
+    yLabel: labels.chart.y,
+  });
+  els.summary.textContent = currentSummary;
+  els.caption.textContent = currentCaption;
+  els.analysis.textContent = currentAnalysis;
+  renderStats(dataset, stats);
+  return opts;
 }
 
 async function refresh() {
@@ -599,11 +740,8 @@ async function refresh() {
   applyLabelDefaults(dataset);
   showLabels();
 
-  const stats = computeStats(dataset);
-  currentSummary = summarize(dataset, stats);
-  els.summary.textContent = currentSummary;
   els.errorBars.disabled = !dataset.series.some((s) => s.n > 1);
-  renderStats(dataset, stats);
+  renderDerived(dataset);
   renderSeriesOptions(dataset);
   await drawChart(dataset);
 }
@@ -612,13 +750,13 @@ function refreshChartStyle() {
   if (!chart) return;
   const parsed = analyze(els.data.value);
   if (!parsed.ok) {
-    chart.options = chartOptions(null);
+    chart.options = chartOptions(null, chart.$linear);
     chart.update();
     return;
   }
-  chart.data.labels = chartLabels(parsed.dataset);
-  chart.data.datasets = seriesDatasets(parsed.dataset);
-  chart.options = chartOptions(parsed.dataset);
+  const linear = chart.$linear;
+  chart.data = { labels: chartLabels(parsed.dataset, linear), datasets: seriesDatasets(parsed.dataset, linear) };
+  chart.options = chartOptions(parsed.dataset, linear);
   chart.update();
 }
 
@@ -672,20 +810,20 @@ function flash(button, original) {
   }, 1500);
 }
 
-async function copySummary() {
-  if (!currentSummary) return;
+async function copyText(text, button) {
+  if (!text) return;
   try {
-    await navigator.clipboard.writeText(currentSummary);
+    await navigator.clipboard.writeText(text);
   } catch {
-    legacyCopy(currentSummary);
+    legacyCopy(text);
   }
-  flash(els.copy, "Copy");
+  flash(button, "Copy");
 }
 
 async function copyTable() {
   const parsed = analyze(els.data.value);
   if (!parsed.ok) return;
-  const rows = dataTable(parsed.dataset);
+  const rows = dataTable(parsed.dataset, textOptions(parsed.dataset).format);
   const tsv = toTSV(rows);
   try {
     if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
@@ -802,7 +940,7 @@ function onLabelInput(key) {
   const parsed = analyze(els.data.value);
   if (parsed.ok) {
     applyLabelDefaults(parsed.dataset);
-    renderStats(parsed.dataset, computeStats(parsed.dataset));
+    renderDerived(parsed.dataset);
   }
   refreshChartStyle();
 }
@@ -822,7 +960,13 @@ els.download.addEventListener("click", () => {
   downloadPng();
 });
 els.copy.addEventListener("click", () => {
-  copySummary();
+  copyText(currentSummary, els.copy);
+});
+els.copyCaption.addEventListener("click", () => {
+  copyText(currentCaption, els.copyCaption);
+});
+els.copyAnalysis.addEventListener("click", () => {
+  copyText(currentAnalysis, els.copyAnalysis);
 });
 els.copyTable.addEventListener("click", () => {
   copyTable();
@@ -860,11 +1004,18 @@ for (const input of [
   els.fontSize,
   els.errorBars,
   els.trend,
+  els.xUnit,
+  els.yUnit,
+  els.roundMode,
+  els.digits,
 ]) {
   const apply = () => {
     readOptionInputs();
     const parsed = analyze(els.data.value);
-    if (parsed.ok) renderStats(parsed.dataset, computeStats(parsed.dataset));
+    if (parsed.ok) {
+      applyLabelDefaults(parsed.dataset);
+      renderDerived(parsed.dataset);
+    }
     refreshChartStyle();
   };
   input.addEventListener("change", apply);
@@ -872,6 +1023,65 @@ for (const input of [
 }
 els.resetChart.addEventListener("click", () => {
   resetChartSettings();
+});
+
+const SHARE_HINT =
+  "The sheet could not be loaded. Share it as Anyone with the link, or publish it to the web, then try again.";
+
+function setImportStatus(text, isError) {
+  els.importStatus.textContent = text;
+  els.importStatus.classList.toggle("error", isError);
+  els.importStatus.hidden = !text;
+}
+
+async function fetchCsv(url) {
+  let res;
+  try {
+    res = await fetch(url, { cache: "no-store", credentials: "omit" });
+  } catch {
+    throw new Error(navigator.onLine ? SHARE_HINT : "The device is offline.");
+  }
+  if (!res.ok) {
+    throw new Error(
+      res.status === 401 || res.status === 403 || res.status === 404
+        ? SHARE_HINT
+        : `The link returned an error (${res.status}).`,
+    );
+  }
+  const text = await res.text();
+  if (/^\s*<(!doctype|html)/i.test(text)) throw new Error(SHARE_HINT);
+  if (!text.trim()) throw new Error("The link returned no data.");
+  return text;
+}
+
+async function importFromLink() {
+  const plan = sheetCsvUrls(els.importUrl.value);
+  if (!plan.ok) {
+    setImportStatus(plan.error, true);
+    return;
+  }
+  els.importBtn.disabled = true;
+  setImportStatus("Loading…", false);
+  let failure = null;
+  for (const url of plan.urls) {
+    try {
+      const text = await fetchCsv(url);
+      els.data.value = text.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
+      els.data.dispatchEvent(new Event("input", { bubbles: true }));
+      setImportStatus("Loaded.", false);
+      failure = null;
+      break;
+    } catch (err) {
+      failure = err;
+    }
+  }
+  if (failure) setImportStatus(failure.message, true);
+  els.importBtn.disabled = false;
+}
+
+els.importBtn.addEventListener("click", importFromLink);
+els.importUrl.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") importFromLink();
 });
 
 const FORMAT_TITLES = { single: "One trial", trials: "Several trials", csv: "CSV" };
@@ -906,3 +1116,9 @@ renderSaveList();
 renderFormatExamples();
 els.data.value = EXAMPLE;
 refresh();
+
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  });
+}

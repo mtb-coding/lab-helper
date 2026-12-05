@@ -204,9 +204,29 @@ tbody tr:last-child td {
   border-bottom: 0;
 }
 
-#summary {
+#summary,
+.report-text {
   margin: 0;
   color: var(--ink);
+}
+
+h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.report-text + .toolbar {
+  margin-top: 0.75rem;
+}
+
+.import-status {
+  margin: 0;
+  color: var(--ink);
+}
+
+.import-status.error {
+  color: var(--error);
 }
 
 .customize {
@@ -271,6 +291,7 @@ tbody tr:last-child td {
 }
 
 .opt-row input[type="number"],
+.opt-row input[type="text"],
 .opt-row select {
   width: 4.75rem;
   border: 1px solid var(--line);
@@ -281,6 +302,9 @@ tbody tr:last-child td {
   color: var(--ink);
 }
 
+.opt-row input[type="text"] {
+  width: 5.5rem;
+}
 .opt-row select {
   width: auto;
   min-width: 6.25rem;

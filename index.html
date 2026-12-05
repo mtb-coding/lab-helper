@@ -4,9 +4,17 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#124e8a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Lab Helper">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <title>Lab Helper</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <link rel="stylesheet" href="styles.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+    <script src="vendor/chart.umd.min.js" defer></script>
   </head>
   <body>
     <header>
@@ -17,6 +25,16 @@
         <label id="data-label" for="data">Data</label>
         <textarea id="data" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
         <ul id="errors" class="errors" hidden></ul>
+        <details class="customize" id="import">
+          <summary>Link</summary>
+          <div class="customize-body">
+            <div class="save-row">
+              <input id="import-url" type="text" inputmode="url" placeholder="Sheet or CSV link" aria-label="Sheet or CSV link" autocomplete="off" autocapitalize="off" spellcheck="false">
+              <button type="button" id="import-btn" class="btn">Load</button>
+            </div>
+            <p id="import-status" class="import-status" role="status" hidden></p>
+          </div>
+        </details>
         <details class="customize" id="format">
           <summary>Format</summary>
           <div class="customize-body format-body">
@@ -26,6 +44,9 @@
             <p>Numbers may include a decimal point or a minus sign.</p>
             <p>Blank lines are ignored. A trailing empty cell is ignored. A blank or non-numeric value in the middle of a row is an error, and that row is skipped. A row with the wrong number of values is also skipped. Other valid rows are still used. If the first row has no x-values or contains a non-numeric x-value, nothing is graphed.</p>
             <p>Rows for the same condition are averaged at each x-value. Names that match, ignoring capitalization, are grouped. A trailing trial marker is removed first, so Red T1, Red - Trial 2, Red (Rep 3), and Red_run4 all group as Red. The marker must be T, Trial, Rep, Replicate, or Run, followed by a number, and it must follow a space or one of - _ : , (. A name such as Red 1 is not grouped. A condition that appears only once keeps the name you typed, even if it includes a trial marker.</p>
+            <p>The x-values must all be numbers. The line and scatter graphs place points at their true x positions, so uneven spacing such as 0, 5, 15, 30 is drawn to scale. The bar graph gives each x-value an equal slot.</p>
+            <p>The Link section loads a Google Sheets link or any direct CSV link into the data box. The sheet must be shared as Anyone with the link, or published to the web. A normal sheet link, such as one that ends in /edit#gid=0, is converted to a CSV address. A published link that ends in output=csv also works. The loaded text follows the same rules as a paste.</p>
+            <p>The Customize section sets the x unit and y unit. A blank unit uses the text in parentheses at the end of the axis label, such as min in Time (min). Rounding uses decimal places by default, or significant figures when selected. Rounding applies to the stats table, results, report, copied table, and the y-axis and tooltips. The x-values are not rounded, and the trendline equation and R² keep a fixed precision.</p>
             <p>Errors appear under the data box. When the problem is in a specific row, the message starts with that line number.</p>
             <h3>Examples</h3>
             <div id="format-examples"></div>
@@ -52,6 +73,7 @@
           <div class="segmented" role="group" aria-label="Graph type">
             <button type="button" id="type-line" aria-pressed="true">Line</button>
             <button type="button" id="type-bar" aria-pressed="false">Bar</button>
+            <button type="button" id="type-scatter" aria-pressed="false">Scatter</button>
             <button type="button" id="type-rate" aria-pressed="false">Rate</button>
           </div>
           <button type="button" id="download" class="btn">PNG</button>
@@ -101,6 +123,19 @@
               <label>Size <input id="point-size" type="number" min="0" max="16" step="1" value="3"></label>
               <label>Font <input id="font-size" type="number" min="8" max="24" step="1" value="12"></label>
             </div>
+            <div class="opt-row">
+              <label>X unit <input id="x-unit" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+              <label>Y unit <input id="y-unit" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+            </div>
+            <div class="opt-row">
+              <label>Round
+                <select id="round-mode">
+                  <option value="dp" selected>Decimals</option>
+                  <option value="sf">Sig figs</option>
+                </select>
+              </label>
+              <label><input id="digits" type="number" min="0" max="8" step="1" value="2" aria-label="Digits"></label>
+            </div>
             <button type="button" id="reset-chart" class="btn">Reset</button>
           </div>
         </details>
@@ -127,6 +162,20 @@
           <button type="button" id="copy" class="btn">Copy</button>
         </div>
         <p id="summary"></p>
+      </section>
+
+      <section aria-labelledby="report-heading">
+        <h2 id="report-heading">Report</h2>
+        <div class="toolbar">
+          <h3 id="caption-heading">Caption</h3>
+          <button type="button" id="copy-caption" class="btn">Copy</button>
+        </div>
+        <p id="caption" class="report-text"></p>
+        <div class="toolbar">
+          <h3 id="analysis-heading">Data and analysis</h3>
+          <button type="button" id="copy-analysis" class="btn">Copy</button>
+        </div>
+        <p id="analysis" class="report-text"></p>
       </section>
     </main>
     <script type="module" src="app.js"></script>

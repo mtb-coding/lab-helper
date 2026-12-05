@@ -7,7 +7,6 @@ import {
   computeStats,
   summarize,
   formatNumber,
-  rateUnit,
   levelOffX,
   levelTolerance,
   increaseSlowdown,
@@ -25,6 +24,14 @@ import {
   dataTable,
   toTSV,
   toHTML,
+  DEFAULT_FORMAT,
+  unitFromLabel,
+  isNumericAxis,
+  plainLabel,
+  figureCaption,
+  sheetCsvUrls,
+  summaryParts,
+  reportParagraph,
 } from "../src/lab.mjs";
 
 const expectedX = [5, 10, 15, 20, 25, 30];
@@ -174,7 +181,6 @@ test("computes stats on the example data", () => {
   assert.equal(formatNumber(byLabel.Yellow.rate), "0.36");
   assert.equal(formatNumber(byLabel.Blue.rate), "0.26");
   assert.equal(formatNumber(0), "0");
-  assert.equal(rateUnit(dataset.xLabel), "min");
 });
 
 test("rate is omitted when there is no x span", () => {
@@ -191,7 +197,7 @@ test("summary sentences for the example cover each required claim", () => {
 
   assert.equal(
     text,
-    "Yellow had the highest final value, at 10. Dark had the lowest final value, at 0. Yellow's final value of 10 was 4.2% higher than Blue's final value of 9.6. Yellow's final value of 10 was 32% higher than Green's final value of 7.6. Blue had the highest mean, at 7.37. Yellow had the fastest overall rate of change, at 0.36 per min. Yellow had the fastest single-interval increase, rising by 5.3 between 5 and 10. Dark stayed constant. Red leveled off at 20. Blue leveled off at 25. Green's increase slowed after 20 but was still rising at 30.",
+    "Yellow had the highest final value, at 10. Dark had the lowest final value, at 0. Yellow's final value of 10 was 4.2% higher than Blue's final value of 9.6. Yellow's final value of 10 was 32% higher than Green's final value of 7.6. Blue had the highest mean, at 7.37. Yellow had the fastest overall rate of change, at 0.36 per min. Yellow had the fastest single-interval increase, rising by 5.3 between 5 and 10 min. Dark stayed constant. Red leveled off at 20 min. Blue leveled off at 25 min. Green's increase slowed after 20 min but was still rising at 30 min.",
   );
 
   const byLabel = Object.fromEntries(dataset.series.map((s) => [s.label, s]));
@@ -437,4 +443,161 @@ test("each format guide example parses without errors", () => {
   ]);
   const csv = analyze(FORMAT_EXAMPLES.csv);
   assert.equal(csv.dataset.series[1].label, "Light Blue");
+});
+
+test("rounding by decimals and by significant figures", () => {
+  assert.equal(formatNumber(7.366666), "7.37");
+  assert.equal(formatNumber(10), "10");
+  assert.equal(formatNumber(100), "100");
+  assert.equal(formatNumber(-0.001), "0");
+  const dp = (digits) => ({ mode: "dp", digits });
+  const sf = (digits) => ({ mode: "sf", digits });
+  assert.equal(formatNumber(7.366666, dp(0)), "7");
+  assert.equal(formatNumber(100, dp(0)), "100");
+  assert.equal(formatNumber(7.366666, dp(3)), "7.367");
+  assert.equal(formatNumber(7.3, dp(3)), "7.3");
+  assert.equal(formatNumber(1234.5678, sf(3)), "1230");
+  assert.equal(formatNumber(0.012345, sf(3)), "0.0123");
+  assert.equal(formatNumber(9.96, sf(2)), "10");
+  assert.equal(formatNumber(0, sf(3)), "0");
+  assert.equal(formatNumber(NaN, sf(3)), "—");
+  assert.deepEqual(DEFAULT_FORMAT, { mode: "dp", digits: 2 });
+});
+
+test("units come from parentheses in a label", () => {
+  assert.equal(unitFromLabel("Time (min)"), "min");
+  assert.equal(unitFromLabel("Mass (g) "), "g");
+  assert.equal(unitFromLabel("Time"), "");
+  assert.equal(unitFromLabel("Rate (disks) per run"), "");
+  assert.equal(unitFromLabel(undefined), "");
+  assert.equal(plainLabel("Time (min)"), "Time");
+  assert.equal(plainLabel("Time (min)", true), "time");
+  assert.equal(plainLabel("DNA yield (ng)", true), "DNA yield");
+  assert.equal(plainLabel("pH", true), "pH");
+});
+
+test("numeric axis detection", () => {
+  assert.equal(isNumericAxis([0, 5, 15, 30]), true);
+  assert.equal(isNumericAxis([1.5]), true);
+  assert.equal(isNumericAxis([]), false);
+  assert.equal(isNumericAxis([1, NaN]), false);
+  assert.equal(isNumericAxis([1, "2"]), false);
+  assert.equal(isNumericAxis(null), false);
+  assert.equal(isNumericAxis(analyze("t,0,5,15,30\nA,1,2,3,4").dataset.x), true);
+});
+
+test("sheet links are rewritten to CSV URLs", () => {
+  const exportUrl = (id, gid) =>
+    `https://docs.google.com/spreadsheets/d/${id}/export?format=csv${gid ? `&gid=${gid}` : ""}`;
+  const gvizUrl = (id, gid) =>
+    `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv${gid ? `&gid=${gid}` : ""}`;
+
+  assert.deepEqual(sheetCsvUrls("https://docs.google.com/spreadsheets/d/ABC_1-x/edit#gid=456"), {
+    ok: true,
+    urls: [exportUrl("ABC_1-x", "456"), gvizUrl("ABC_1-x", "456")],
+  });
+  assert.deepEqual(sheetCsvUrls("  https://docs.google.com/spreadsheets/d/ABC/edit?usp=sharing&gid=7#gid=9 "), {
+    ok: true,
+    urls: [exportUrl("ABC", "7"), gvizUrl("ABC", "7")],
+  });
+  assert.deepEqual(sheetCsvUrls("https://docs.google.com/spreadsheets/d/ABC/edit?usp=sharing"), {
+    ok: true,
+    urls: [exportUrl("ABC", ""), gvizUrl("ABC", "")],
+  });
+  assert.deepEqual(sheetCsvUrls("https://docs.google.com/spreadsheets/d/ABC/export?format=xlsx&gid=3"), {
+    ok: true,
+    urls: [exportUrl("ABC", "3"), gvizUrl("ABC", "3")],
+  });
+  assert.deepEqual(
+    sheetCsvUrls("https://docs.google.com/spreadsheets/d/e/2PACX-key/pub?output=csv"),
+    { ok: true, urls: ["https://docs.google.com/spreadsheets/d/e/2PACX-key/pub?output=csv"] },
+  );
+  assert.deepEqual(
+    sheetCsvUrls("https://docs.google.com/spreadsheets/d/e/2PACX-key/pubhtml?gid=12&single=true"),
+    { ok: true, urls: ["https://docs.google.com/spreadsheets/d/e/2PACX-key/pub?output=csv&gid=12&single=true"] },
+  );
+  assert.deepEqual(
+    sheetCsvUrls("https://docs.google.com/spreadsheets/d/ABC/pub?output=html&gid=2"),
+    { ok: true, urls: ["https://docs.google.com/spreadsheets/d/ABC/pub?output=csv&gid=2"] },
+  );
+  assert.deepEqual(sheetCsvUrls("https://example.com/data/lab.csv?x=1"), {
+    ok: true,
+    urls: ["https://example.com/data/lab.csv?x=1"],
+  });
+
+  for (const bad of ["", "   ", "not a link", "ftp://example.com/a.csv", "javascript:alert(1)"]) {
+    const result = sheetCsvUrls(bad);
+    assert.equal(result.ok, false, bad);
+    assert.equal(typeof result.error, "string");
+  }
+});
+
+test("summary uses units and the rounding setting", () => {
+  const { dataset } = analyze(EXAMPLE);
+  const stats = computeStats(dataset);
+  const text = summarize(dataset, stats, {
+    format: { mode: "dp", digits: 1 },
+    xUnit: "minutes",
+    yUnit: "disks",
+  });
+  assert.match(text, /^Yellow had the highest final value, at 10 disks\. Dark had the lowest final value, at 0 disks\./);
+  assert.match(text, /Blue had the highest mean, at 7\.4 disks\./);
+  assert.match(text, /fastest overall rate of change, at 0\.4 disks per minutes\./);
+  assert.match(text, /rising by 5\.3 disks between 5 and 10 minutes\./);
+  assert.match(text, /Red leveled off at 20 minutes\./);
+  assert.match(text, /Yellow's final value of 10 disks was 4\.2% higher than Blue's final value of 9\.6 disks\./);
+
+  const sig = summarize(dataset, stats, { format: { mode: "sf", digits: 2 }, xUnit: "" });
+  assert.match(sig, /Blue had the highest mean, at 7\.4\./);
+  assert.match(sig, /Red leveled off at 20\./);
+  assert.match(sig, /per unit\./);
+  assert.equal(summaryParts(dataset, stats).leveled.length, 2);
+});
+
+test("figure caption is built from the labels", () => {
+  assert.equal(
+    figureCaption("Average floating disks", "Time (min)"),
+    "Figure 1. Average floating disks over time by condition.",
+  );
+  assert.equal(figureCaption("Mass (g)", "Temperature (C)", 2), "Figure 2. Mass over temperature by condition.");
+  assert.equal(figureCaption("", "Time (min)"), "Figure 1. Measured values over time by condition.");
+  assert.equal(figureCaption("Height", ""), "Figure 1. Height by condition.");
+  assert.equal(figureCaption("", ""), "Figure 1. Measured values by condition.");
+  assert.equal(figureCaption("pH level", "DNA dose"), "Figure 1. pH level over DNA dose by condition.");
+});
+
+test("report paragraph states the data and reuses summary facts", () => {
+  const { dataset } = analyze(EXAMPLE);
+  const stats = computeStats(dataset);
+  const text = reportParagraph(dataset, stats, {
+    xLabel: "Time (min)",
+    yLabel: "Average floating disks",
+    xUnit: "min",
+    yUnit: "disks",
+  });
+  assert.equal(
+    text,
+    "Measurements of average floating disks were recorded for Dark, Yellow, Red, Green, and Blue at 6 values of time, between 5 and 30 min. Yellow had the highest final value, at 10 disks. Dark had the lowest final value, at 0 disks. Yellow's final value of 10 disks was 4.2% higher than Blue's final value of 9.6 disks. Yellow had the fastest overall rate of change, at 0.36 disks per min. Dark stayed constant. Red leveled off at 20 min. Blue leveled off at 25 min. Green's increase slowed after 20 min but was still rising at 30 min.",
+  );
+  assert.equal(text.includes("highest mean"), false);
+
+  const noLabels = analyze("5,10\nA,1,2");
+  const bare = reportParagraph(noLabels.dataset, computeStats(noLabels.dataset), {});
+  assert.match(bare, /^Measurements were recorded for A at 2 x-values, between 5 and 10\. /);
+
+  const one = analyze("Time (s),4\nA,1");
+  assert.match(reportParagraph(one.dataset, computeStats(one.dataset), {}), /^Measurements were recorded for A at 4 s\./);
+
+  const trials = analyze("Time (min)\t5\t10\nRed T1\t1\t2\nRed T2\t3\t4");
+  assert.match(
+    reportParagraph(trials.dataset, computeStats(trials.dataset), { xLabel: "Time (min)" }),
+    /^Measurements were recorded for Red at 2 values of time, between 5 and 10 min\. Each value is the mean of 2 trials\./,
+  );
+});
+
+test("copied table rounds measured values but not x-values", () => {
+  const { dataset } = analyze("Time (min)\t0.25\t0.5\nA\t1.23456\t2.34567");
+  assert.deepEqual(dataTable(dataset), [["Time (min)", "0.25", "0.5"], ["A", "1.23", "2.35"]]);
+  assert.deepEqual(dataTable(dataset, { mode: "dp", digits: 0 }), [["Time (min)", "0.25", "0.5"], ["A", "1", "2"]]);
+  assert.deepEqual(dataTable(dataset, { mode: "sf", digits: 3 }), [["Time (min)", "0.25", "0.5"], ["A", "1.23", "2.35"]]);
 });

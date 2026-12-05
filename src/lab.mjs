@@ -46,19 +46,117 @@ export function isNumericCell(raw) {
   return Number.isFinite(parseNumber(raw));
 }
 
-export function formatNumber(n) {
+export const DEFAULT_FORMAT = { mode: "dp", digits: 2 };
+
+/**
+ * Round for display. Mode "dp" keeps up to `digits` decimals and drops
+ * trailing zeros. Mode "sf" keeps `digits` significant figures.
+ */
+export function formatNumber(n, format = DEFAULT_FORMAT) {
   if (!Number.isFinite(n)) return "—";
-  const abs = Math.round((Math.abs(n) + Number.EPSILON) * 100) / 100;
+  if (format.mode === "sf") {
+    const digits = Math.min(21, Math.max(1, Math.round(format.digits)));
+    const v = Number(n.toPrecision(digits));
+    return String(Object.is(v, -0) ? 0 : v);
+  }
+  const digits = Math.min(10, Math.max(0, Math.round(format.digits)));
+  const scale = 10 ** digits;
+  const abs = Math.round((Math.abs(n) + Number.EPSILON) * scale) / scale;
   const signed = n < 0 ? -abs : abs;
   const v = Object.is(signed, -0) ? 0 : signed;
-  return v.toFixed(2).replace(/\.?0+$/, "");
+  const fixed = v.toFixed(digits);
+  return digits === 0 ? fixed : fixed.replace(/\.?0+$/, "");
 }
 
-export function rateUnit(xLabel) {
-  if (!xLabel) return "unit";
-  const m = String(xLabel).match(/\(([^)]+)\)\s*$/);
-  if (m && m[1].trim()) return m[1].trim();
-  return "unit";
+/** Unit written in parentheses at the end of a label, or "" when there is none. */
+export function unitFromLabel(label) {
+  const m = String(label ?? "").match(/\(([^)]+)\)\s*$/);
+  return m && m[1].trim() ? m[1].trim() : "";
+}
+
+/** True when every x-value is a finite number, so a linear axis can be used. */
+export function isNumericAxis(x) {
+  return Array.isArray(x) && x.length > 0 && x.every((v) => typeof v === "number" && Number.isFinite(v));
+}
+
+/**
+ * Label text without its trailing "(unit)". With lowerFirst, the first letter
+ * is lowercased unless the label starts like an acronym, such as "DNA" or "pH".
+ */
+export function plainLabel(label, lowerFirst = false) {
+  let s = String(label ?? "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+  if (lowerFirst && s.length > 0 && !/^[A-Z][A-Z0-9]/.test(s)) s = s[0].toLowerCase() + s.slice(1);
+  return s;
+}
+
+function capitalFirst(s) {
+  if (!s || /^[a-z][A-Z]/.test(s)) return s;
+  return s[0].toUpperCase() + s.slice(1);
+}
+
+/** Figure caption built from the y and x labels. */
+export function figureCaption(yLabel, xLabel, number = 1) {
+  const y = plainLabel(yLabel);
+  const x = plainLabel(xLabel, true);
+  let body;
+  if (y && x) body = `${y} over ${x} by condition`;
+  else if (y) body = `${y} by condition`;
+  else if (x) body = `Measured values over ${x} by condition`;
+  else body = "Measured values by condition";
+  return `Figure ${number}. ${capitalFirst(body)}.`;
+}
+
+function gidOf(u) {
+  const fromQuery = u.searchParams.get("gid");
+  if (fromQuery !== null && /^\d+$/.test(fromQuery)) return fromQuery;
+  const fromHash = new URLSearchParams(u.hash.replace(/^#/, "")).get("gid");
+  return fromHash !== null && /^\d+$/.test(fromHash) ? fromHash : "";
+}
+
+/**
+ * CSV URLs to try for a pasted link, in order. A normal Google Sheets link
+ * becomes an export URL, with a gviz URL as a fallback. A published link is
+ * rewritten to output=csv. Any other http or https link is used as given.
+ */
+export function sheetCsvUrls(input) {
+  const raw = String(input ?? "").trim();
+  if (!raw) return { ok: false, error: "Enter a link." };
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return { ok: false, error: "Enter a full link that starts with https://." };
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") {
+    return { ok: false, error: "Enter a full link that starts with https://." };
+  }
+  if (u.hostname !== "docs.google.com") return { ok: true, urls: [u.href] };
+  const m = u.pathname.match(/^\/spreadsheets\/d\/(e\/)?([^/]+)(\/.*)?$/);
+  if (!m) return { ok: true, urls: [u.href] };
+
+  const published = Boolean(m[1]);
+  const id = m[2];
+  const rest = m[3] || "";
+  const gid = gidOf(u);
+
+  if (published || rest.startsWith("/pub")) {
+    const out = new URL(`https://docs.google.com/spreadsheets/d/${published ? "e/" : ""}${id}/pub`);
+    out.searchParams.set("output", "csv");
+    for (const key of ["gid", "single", "range"]) {
+      const value = key === "gid" ? gid : u.searchParams.get(key);
+      if (value) out.searchParams.set(key, value);
+    }
+    return { ok: true, urls: [out.href] };
+  }
+
+  const suffix = gid ? `&gid=${gid}` : "";
+  return {
+    ok: true,
+    urls: [
+      `https://docs.google.com/spreadsheets/d/${id}/export?format=csv${suffix}`,
+      `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv${suffix}`,
+    ],
+  };
 }
 
 function detectDelimiter(text) {
@@ -365,16 +463,19 @@ export function formatPercent(p) {
   return `${Number(p.toFixed(1))}%`;
 }
 
-function cell(n) {
-  return Number.isFinite(n) ? formatNumber(n) : "";
+function cell(n, format) {
+  return Number.isFinite(n) ? formatNumber(n, format) : "";
 }
 
-/** Rows of strings for the averaged data, with an SD row after each condition that has trials. */
-export function dataTable(dataset) {
-  const rows = [[dataset.xLabel || "x", ...dataset.x.map(cell)]];
+/**
+ * Rows of strings for the averaged data, with an SD row after each condition
+ * that has trials. Measured values use `format`. The x-values are not rounded.
+ */
+export function dataTable(dataset, format = DEFAULT_FORMAT) {
+  const rows = [[dataset.xLabel || "x", ...dataset.x.map((v) => cell(v, DEFAULT_FORMAT))]];
   for (const s of dataset.series) {
-    rows.push([s.label, ...s.values.map(cell)]);
-    if (s.sd) rows.push([`${s.label} SD`, ...s.sd.map(cell)]);
+    rows.push([s.label, ...s.values.map((v) => cell(v, format))]);
+    if (s.sd) rows.push([`${s.label} SD`, ...s.sd.map((v) => cell(v, format))]);
   }
   return rows;
 }
@@ -524,15 +625,28 @@ export function increaseSlowdown(dataset, series) {
   return null;
 }
 
+function makeFormat(dataset, opts = {}) {
+  const format = opts.format || DEFAULT_FORMAT;
+  const xUnit = opts.xUnit !== undefined ? opts.xUnit : unitFromLabel(dataset.xLabel);
+  const yUnit = opts.yUnit || "";
+  const n = (v) => formatNumber(v, format);
+  const y = (v) => (yUnit ? `${n(v)} ${yUnit}` : n(v));
+  const x = (v) => (xUnit ? `${formatNumber(v)} ${xUnit}` : formatNumber(v));
+  const xPair = (a, b) =>
+    xUnit ? `${formatNumber(a)} and ${formatNumber(b)} ${xUnit}` : `${formatNumber(a)} and ${formatNumber(b)}`;
+  return { n, y, x, xPair, xUnit, yUnit, per: xUnit || "unit" };
+}
+
 /**
  * Percent comparisons of final values. Compares the highest condition with the
  * second highest and with the lowest nonzero one. Skipped when the highest is
  * tied or not positive, when a comparison side is tied, and when the other
  * value is zero or negative (no percent is computed against those).
  */
-export function comparisonSentences(stats) {
+export function comparisonSentences(stats, opts = {}) {
   const rows = stats.filter((s) => Number.isFinite(s.final));
   if (rows.length < 2) return [];
+  const f = makeFormat({ xLabel: "" }, opts);
   const hi = Math.max(...rows.map((s) => s.final));
   const top = rows.filter((s) => nearlyEqual(s.final, hi));
   if (top.length !== 1 || hi <= 0) return [];
@@ -544,7 +658,7 @@ export function comparisonSentences(stats) {
   const lowRows = rest.filter((s) => nearlyEqual(s.final, low));
   const sentence = (a, b) => {
     const p = ((a.final - b.final) / b.final) * 100;
-    return `${a.label}'s final value of ${formatNumber(a.final)} was ${formatPercent(p)} higher than ${b.label}'s final value of ${formatNumber(b.final)}.`;
+    return `${a.label}'s final value of ${f.y(a.final)} was ${formatPercent(p)} higher than ${b.label}'s final value of ${f.y(b.final)}.`;
   };
   const out = [];
   if (secondRows.length === 1) out.push(sentence(top[0], secondRows[0]));
@@ -563,47 +677,52 @@ function trialSentence(dataset) {
   return `Values for ${listNames(multi.map((s) => s.label))} are means of repeated trials.`;
 }
 
-export function summarize(dataset, stats) {
-  if (!dataset.series.length || !stats.length) return "";
-  const unit = rateUnit(dataset.xLabel);
-  const sentences = [];
-  const trials = trialSentence(dataset);
-  if (trials) sentences.push(trials);
+/**
+ * Summary sentences grouped by fact. opts: { format, xUnit, yUnit }. Without
+ * opts, values use two decimals and the x unit comes from the x label.
+ */
+export function summaryParts(dataset, stats, opts = {}) {
+  const parts = {
+    trials: trialSentence(dataset),
+    finals: [],
+    comparisons: [],
+    mean: "",
+    rate: "",
+    increase: "",
+    constant: "",
+    leveled: [],
+    slowed: [],
+  };
+  if (!dataset.series.length || !stats.length) return parts;
+  const f = makeFormat(dataset, opts);
 
   const hiF = Math.max(...stats.map((s) => s.final));
   const loF = Math.min(...stats.map((s) => s.final));
   const hiNames = stats.filter((s) => nearlyEqual(s.final, hiF)).map((s) => s.label);
   const loNames = stats.filter((s) => nearlyEqual(s.final, loF)).map((s) => s.label);
-
   if (nearlyEqual(hiF, loF)) {
-    if (stats.length === 1) {
-      sentences.push(`The final value for ${stats[0].label} was ${formatNumber(hiF)}.`);
-    } else {
-      sentences.push(`All conditions had the same final value, ${formatNumber(hiF)}.`);
-    }
+    parts.finals.push(
+      stats.length === 1
+        ? `The final value for ${stats[0].label} was ${f.y(hiF)}.`
+        : `All conditions had the same final value, ${f.y(hiF)}.`,
+    );
   } else {
-    sentences.push(
-      `${listNames(hiNames)} had the highest final value, at ${formatNumber(hiF)}.`,
+    parts.finals.push(
+      `${listNames(hiNames)} had the highest final value, at ${f.y(hiF)}.`,
+      `${listNames(loNames)} had the lowest final value, at ${f.y(loF)}.`,
     );
-    sentences.push(
-      `${listNames(loNames)} had the lowest final value, at ${formatNumber(loF)}.`,
-    );
-    sentences.push(...comparisonSentences(stats));
+    parts.comparisons = comparisonSentences(stats, opts);
   }
 
   const hiMean = Math.max(...stats.map((s) => s.mean));
   const hiMeanNames = stats.filter((s) => nearlyEqual(s.mean, hiMean)).map((s) => s.label);
-  sentences.push(
-    `${listNames(hiMeanNames)} had the highest mean, at ${formatNumber(hiMean)}.`,
-  );
+  parts.mean = `${listNames(hiMeanNames)} had the highest mean, at ${f.y(hiMean)}.`;
 
   const rateRows = stats.filter((s) => Number.isFinite(s.rate));
   if (rateRows.length) {
     const hiRate = Math.max(...rateRows.map((s) => s.rate));
     const hiRateNames = rateRows.filter((s) => nearlyEqual(s.rate, hiRate)).map((s) => s.label);
-    sentences.push(
-      `${listNames(hiRateNames)} had the fastest overall rate of change, at ${formatNumber(hiRate)} per ${unit}.`,
-    );
+    parts.rate = `${listNames(hiRateNames)} had the fastest overall rate of change, at ${f.y(hiRate)} per ${f.per}.`;
   }
 
   const increases = [];
@@ -611,12 +730,7 @@ export function summarize(dataset, stats) {
     for (let i = 0; i < s.values.length - 1; i++) {
       const delta = s.values[i + 1] - s.values[i];
       if (delta > TINY) {
-        increases.push({
-          label: s.label,
-          delta,
-          x0: dataset.x[i],
-          x1: dataset.x[i + 1],
-        });
+        increases.push({ label: s.label, delta, x0: dataset.x[i], x1: dataset.x[i + 1] });
       }
     }
   }
@@ -624,79 +738,80 @@ export function summarize(dataset, stats) {
     // no intervals to compare
   } else if (increases.length === 0) {
     if (dataset.series.some((s) => !isConstant(s.values))) {
-      sentences.push("No condition increased between consecutive points.");
+      parts.increase = "No condition increased between consecutive points.";
     }
   } else {
     const bestDelta = Math.max(...increases.map((d) => d.delta));
     const winners = increases.filter((d) => nearlyEqual(d.delta, bestDelta));
     if (winners.length === 1) {
       const w = winners[0];
-      sentences.push(
-        `${w.label} had the fastest single-interval increase, rising by ${formatNumber(w.delta)} between ${formatNumber(w.x0)} and ${formatNumber(w.x1)}.`,
-      );
+      parts.increase = `${w.label} had the fastest single-interval increase, rising by ${f.y(w.delta)} between ${f.xPair(w.x0, w.x1)}.`;
     } else {
-      const parts = winners.map(
-        (w) => `${w.label} between ${formatNumber(w.x0)} and ${formatNumber(w.x1)}`,
-      );
-      let listed;
-      if (parts.length === 1) listed = parts[0];
-      else if (parts.length === 2) listed = `${parts[0]} and ${parts[1]}`;
-      else listed = `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
-      sentences.push(
-        `The fastest single-interval increase was ${formatNumber(bestDelta)}, for ${listed}.`,
-      );
+      const items = winners.map((w) => `${w.label} between ${f.xPair(w.x0, w.x1)}`);
+      parts.increase = `The fastest single-interval increase was ${f.y(bestDelta)}, for ${listNames(items)}.`;
     }
   }
 
   const constants = dataset.series.filter((s) => isConstant(s.values)).map((s) => s.label);
-  if (constants.length) {
-    sentences.push(`${listNames(constants)} stayed constant.`);
-  }
+  if (constants.length) parts.constant = `${listNames(constants)} stayed constant.`;
 
-  const leveled = [];
+  const byX = [];
   for (const s of dataset.series) {
     if (isConstant(s.values)) continue;
     const at = levelOffX(dataset, s);
-    if (at != null) leveled.push({ label: s.label, at });
+    if (at == null) continue;
+    const existing = byX.find((g) => nearlyEqual(g.at, at));
+    if (existing) existing.names.push(s.label);
+    else byX.push({ at, names: [s.label] });
   }
-  const byX = [];
-  for (const item of leveled) {
-    const existing = byX.find((g) => nearlyEqual(g.at, item.at));
-    if (existing) existing.names.push(item.label);
-    else byX.push({ at: item.at, names: [item.label] });
-  }
-  for (const group of byX) {
-    sentences.push(
-      `${listNames(group.names)} leveled off at ${formatNumber(group.at)}.`,
-    );
-  }
+  for (const group of byX) parts.leveled.push(`${listNames(group.names)} leveled off at ${f.x(group.at)}.`);
 
-  const slowed = [];
+  const bySlow = [];
   for (const s of dataset.series) {
     const point = increaseSlowdown(dataset, s);
-    if (point) slowed.push({ label: s.label, ...point });
-  }
-  const bySlow = [];
-  for (const item of slowed) {
-    const existing = bySlow.find(
-      (g) => nearlyEqual(g.after, item.after) && nearlyEqual(g.last, item.last),
-    );
-    if (existing) existing.names.push(item.label);
-    else bySlow.push({ after: item.after, last: item.last, names: [item.label] });
+    if (!point) continue;
+    const existing = bySlow.find((g) => nearlyEqual(g.after, point.after) && nearlyEqual(g.last, point.last));
+    if (existing) existing.names.push(s.label);
+    else bySlow.push({ after: point.after, last: point.last, names: [s.label] });
   }
   for (const group of bySlow) {
-    const after = formatNumber(group.after);
-    const last = formatNumber(group.last);
-    if (group.names.length === 1) {
-      sentences.push(
-        `${group.names[0]}'s increase slowed after ${after} but was still rising at ${last}.`,
-      );
-    } else {
-      sentences.push(
-        `${listNames(group.names)} had increases that slowed after ${after} but were still rising at ${last}.`,
-      );
-    }
+    const after = f.x(group.after);
+    const last = f.x(group.last);
+    parts.slowed.push(
+      group.names.length === 1
+        ? `${group.names[0]}'s increase slowed after ${after} but was still rising at ${last}.`
+        : `${listNames(group.names)} had increases that slowed after ${after} but were still rising at ${last}.`,
+    );
   }
+  return parts;
+}
 
-  return sentences.join(" ");
+export function summarize(dataset, stats, opts = {}) {
+  const p = summaryParts(dataset, stats, opts);
+  return [p.trials, ...p.finals, ...p.comparisons, p.mean, p.rate, p.increase, p.constant, ...p.leveled, ...p.slowed]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * Short Data and Analysis paragraph. opts adds xLabel and yLabel to the
+ * summary options. It reuses the summary sentences for finals, the first
+ * percent comparison, the rate, constant conditions, and leveling off.
+ */
+export function reportParagraph(dataset, stats, opts = {}) {
+  if (!dataset.series.length || !stats.length) return "";
+  const f = makeFormat(dataset, opts);
+  const p = summaryParts(dataset, stats, opts);
+  const y = plainLabel(opts.yLabel, true);
+  const x = plainLabel(opts.xLabel, true);
+  const names = listNames(dataset.series.map((s) => s.label));
+  const m = dataset.x.length;
+  const where =
+    m === 1
+      ? ` at ${f.x(dataset.x[0])}`
+      : ` at ${m} ${x ? `values of ${x}` : "x-values"}, between ${f.xPair(Math.min(...dataset.x), Math.max(...dataset.x))}`;
+  const intro = `Measurements${y ? ` of ${y}` : ""} were recorded for ${names}${where}.`;
+  return [intro, p.trials, ...p.finals, p.comparisons[0], p.rate, p.constant, ...p.leveled, ...p.slowed]
+    .filter(Boolean)
+    .join(" ");
 }
