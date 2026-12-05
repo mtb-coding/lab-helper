@@ -59,7 +59,6 @@ const els = {
   rateHead: document.getElementById("rate-head"),
   summary: document.getElementById("summary"),
   copy: document.getElementById("copy"),
-  copyLabel: document.getElementById("copy-label"),
 };
 
 let chart = null;
@@ -127,12 +126,12 @@ function chartOptions() {
     plugins: {
       legend: {
         position: "bottom",
-        labels: { boxWidth: 12, padding: 16, color: "#1c1b19" },
+        labels: { boxWidth: 12, padding: 16, color: "#111" },
       },
       title: {
         display: Boolean(title),
         text: title,
-        color: "#1c1b19",
+        color: "#111",
         font: { size: 16, weight: "600" },
         padding: { bottom: 8 },
       },
@@ -142,19 +141,19 @@ function chartOptions() {
         title: {
           display: Boolean(els.xlabel.value.trim()),
           text: els.xlabel.value.trim(),
-          color: "#1c1b19",
+          color: "#111",
         },
-        ticks: { color: "#1c1b19" },
-        grid: { color: "rgba(28, 27, 25, 0.08)" },
+        ticks: { color: "#111" },
+        grid: { color: "rgba(17, 17, 17, 0.08)" },
       },
       y: {
         title: {
           display: Boolean(els.ylabel.value.trim()),
           text: els.ylabel.value.trim(),
-          color: "#1c1b19",
+          color: "#111",
         },
-        ticks: { color: "#1c1b19" },
-        grid: { color: "rgba(28, 27, 25, 0.08)" },
+        ticks: { color: "#111" },
+        grid: { color: "rgba(17, 17, 17, 0.08)" },
         beginAtZero: false,
       },
     },
@@ -295,9 +294,9 @@ async function copySummary() {
     document.execCommand("copy");
     scratch.remove();
   }
-  els.copyLabel.hidden = false;
+  els.copy.textContent = "Copied";
   window.setTimeout(() => {
-    els.copyLabel.hidden = true;
+    els.copy.textContent = "Copy";
   }, 1500);
 }
 
