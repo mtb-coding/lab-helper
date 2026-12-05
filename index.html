@@ -17,6 +17,20 @@
         <label id="data-label" for="data">Data</label>
         <textarea id="data" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
         <ul id="errors" class="errors" hidden></ul>
+        <details class="customize" id="saves">
+          <summary>Saved</summary>
+          <div class="customize-body">
+            <div class="save-row">
+              <input id="save-name" type="text" placeholder="Name" aria-label="Save name" autocomplete="off">
+              <button type="button" id="save-btn" class="btn">Save</button>
+            </div>
+            <div class="save-row">
+              <select id="save-list" aria-label="Saved datasets"></select>
+              <button type="button" id="load-btn" class="btn">Load</button>
+              <button type="button" id="delete-btn" class="btn">Delete</button>
+            </div>
+          </div>
+        </details>
       </section>
 
       <section aria-label="Graph">
@@ -24,6 +38,7 @@
           <div class="segmented" role="group" aria-label="Graph type">
             <button type="button" id="type-line" aria-pressed="true">Line</button>
             <button type="button" id="type-bar" aria-pressed="false">Bar</button>
+            <button type="button" id="type-rate" aria-pressed="false">Rate</button>
           </div>
           <button type="button" id="download" class="btn">PNG</button>
         </div>
@@ -58,6 +73,16 @@
               <label><input id="points" type="checkbox" checked> Points</label>
             </div>
             <div class="opt-row">
+              <label>Error bars
+                <select id="error-bars">
+                  <option value="off" selected>Off</option>
+                  <option value="sd">SD</option>
+                  <option value="se">SE</option>
+                </select>
+              </label>
+              <label><input id="trend" type="checkbox"> Trendline</label>
+            </div>
+            <div class="opt-row">
               <label>Width <input id="line-width" type="number" min="1" max="8" step="1" value="2"></label>
               <label>Size <input id="point-size" type="number" min="0" max="16" step="1" value="3"></label>
               <label>Font <input id="font-size" type="number" min="8" max="24" step="1" value="12"></label>
@@ -68,18 +93,14 @@
       </section>
 
       <section aria-labelledby="stats-heading">
-        <h2 id="stats-heading">Stats</h2>
+        <div class="toolbar">
+          <h2 id="stats-heading">Stats</h2>
+          <button type="button" id="copy-table" class="btn" title="Copy averaged data">Copy table</button>
+        </div>
         <div class="table-wrap">
           <table id="stats">
             <thead>
-              <tr>
-                <th scope="col">Condition</th>
-                <th scope="col">Mean</th>
-                <th scope="col">Min</th>
-                <th scope="col">Max</th>
-                <th scope="col">Range</th>
-                <th scope="col" id="rate-head">Rate</th>
-              </tr>
+              <tr id="stats-head"></tr>
             </thead>
             <tbody></tbody>
           </table>

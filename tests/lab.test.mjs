@@ -10,6 +10,20 @@ import {
   levelOffX,
   levelTolerance,
   increaseSlowdown,
+  mean,
+  sampleSd,
+  standardError,
+  trialBase,
+  groupTrials,
+  analyze,
+  linearFit,
+  formatEquation,
+  formatR2,
+  formatPercent,
+  comparisonSentences,
+  dataTable,
+  toTSV,
+  toHTML,
 } from "../src/lab.mjs";
 
 const expectedX = [5, 10, 15, 20, 25, 30];
@@ -176,7 +190,7 @@ test("summary sentences for the example cover each required claim", () => {
 
   assert.equal(
     text,
-    "Yellow had the highest final value, at 10. Dark had the lowest final value, at 0. Blue had the highest mean, at 7.37. Yellow had the fastest overall rate of change, at 0.36 per min. Yellow had the fastest single-interval increase, rising by 5.3 between 5 and 10. Dark stayed constant. Red leveled off at 20. Blue leveled off at 25. Green's increase slowed after 20 but was still rising at 30.",
+    "Yellow had the highest final value, at 10. Dark had the lowest final value, at 0. Yellow's final value of 10 was 4.2% higher than Blue's final value of 9.6. Yellow's final value of 10 was 32% higher than Green's final value of 7.6. Blue had the highest mean, at 7.37. Yellow had the fastest overall rate of change, at 0.36 per min. Yellow had the fastest single-interval increase, rising by 5.3 between 5 and 10. Dark stayed constant. Red leveled off at 20. Blue leveled off at 25. Green's increase slowed after 20 but was still rising at 30.",
   );
 
   const byLabel = Object.fromEntries(dataset.series.map((s) => [s.label, s]));
@@ -238,4 +252,167 @@ test("summary handles ties, a single condition, and no increases", () => {
   const downText = summarize(down.dataset, computeStats(down.dataset));
   assert.match(downText, /No condition increased between consecutive points/);
   assert.match(downText, /A had the fastest overall rate of change, at -2 per unit/);
+});
+
+const THREE_TRIALS = [
+  "Time (min)\t5\t10\t15",
+  "Red T1\t1\t4\t7",
+  "Red T2\t2\t5\t8",
+  "Red T3\t3\t6\t9",
+  "Blue\t0\t2\t4",
+].join("\n");
+
+test("mean, sample SD, and SE", () => {
+  assert.equal(mean([1, 2, 3]), 2);
+  assert.equal(sampleSd([1, 2, 3]), 1);
+  assert.ok(Math.abs(standardError([1, 2, 3]) - 1 / Math.sqrt(3)) < 1e-12);
+  assert.ok(Math.abs(sampleSd([2, 4, 4, 4, 5, 5, 7, 9]) - Math.sqrt(32 / 7)) < 1e-12);
+  assert.equal(Number.isNaN(sampleSd([5])), true);
+});
+
+test("trialBase strips documented suffixes and nothing else", () => {
+  for (const name of ["Red T1", "Red - Trial 2", "Red (Rep 3)", "Red_run4", "red, trial #2", "Red Replicate 5"]) {
+    assert.equal(trialBase(name).toLowerCase(), "red", name);
+  }
+  for (const name of ["Cat1", "Vitamin B12", "Test", "Red 1", "T1"]) {
+    assert.equal(trialBase(name), name, name);
+  }
+});
+
+test("groupTrials averages repeated rows and keeps single rows as they are", () => {
+  const raw = parseData(THREE_TRIALS);
+  assert.equal(raw.ok, true);
+  assert.equal(raw.dataset.series.length, 4);
+  const { series } = groupTrials(raw.dataset);
+  assert.deepEqual(series.map((s) => s.label), ["Red", "Blue"]);
+  const [red, blue] = series;
+  assert.equal(red.n, 3);
+  assert.deepEqual(red.values, [2, 5, 8]);
+  assert.deepEqual(red.sd, [1, 1, 1]);
+  assert.ok(Math.abs(red.se[0] - 1 / Math.sqrt(3)) < 1e-12);
+  assert.deepEqual(red.trials, [[1, 4, 7], [2, 5, 8], [3, 6, 9]]);
+  assert.equal(blue.n, 1);
+  assert.equal(blue.sd, null);
+  assert.equal(blue.se, null);
+  assert.deepEqual(blue.values, [0, 2, 4]);
+});
+
+test("groupTrials groups identical names ignoring case and leaves a lone suffixed row alone", () => {
+  const same = analyze("x\t1\t2\nRed\t1\t2\nred\t3\t4");
+  assert.equal(same.ok, true);
+  assert.equal(same.errors.length, 0);
+  assert.equal(same.dataset.series.length, 1);
+  assert.equal(same.dataset.series[0].label, "Red");
+  assert.deepEqual(same.dataset.series[0].values, [2, 3]);
+
+  const lone = analyze("x\t1\t2\nRed T1\t1\t2");
+  assert.equal(lone.dataset.series[0].label, "Red T1");
+  assert.equal(lone.dataset.series[0].n, 1);
+
+  const example = analyze(EXAMPLE);
+  assert.deepEqual(
+    example.dataset.series.map((s) => ({ label: s.label, values: s.values })),
+    expectedSeries,
+  );
+});
+
+test("linear fit, equation, and R squared", () => {
+  const perfect = linearFit([1, 2, 3, 4], [3, 5, 7, 9]);
+  assert.ok(Math.abs(perfect.slope - 2) < 1e-12);
+  assert.ok(Math.abs(perfect.intercept - 1) < 1e-12);
+  assert.ok(Math.abs(perfect.r2 - 1) < 1e-12);
+  assert.equal(formatEquation(perfect), "y = 2x + 1");
+
+  const noisy = linearFit([1, 2, 3, 4], [1, 3, 2, 4]);
+  assert.ok(Math.abs(noisy.slope - 0.8) < 1e-12);
+  assert.ok(Math.abs(noisy.intercept - 0.5) < 1e-12);
+  assert.ok(Math.abs(noisy.r2 - 0.64) < 1e-12);
+  assert.equal(formatR2(noisy.r2), "0.64");
+
+  assert.equal(formatEquation({ slope: 0.5, intercept: -1.234 }), "y = 0.5x - 1.23");
+  assert.equal(formatEquation({ slope: 0.36, intercept: 0 }), "y = 0.36x");
+  assert.equal(formatEquation({ slope: 1e-15, intercept: 4 }), "y = 4");
+
+  const flat = linearFit([1, 2, 3], [4, 4, 4]);
+  assert.equal(flat.slope, 0);
+  assert.equal(Number.isNaN(flat.r2), true);
+  assert.equal(formatR2(flat.r2), "—");
+
+  assert.equal(linearFit([5], [1]), null);
+  assert.equal(linearFit([2, 2], [1, 3]), null);
+});
+
+test("stats carry n and the linear fit per condition", () => {
+  const { dataset } = analyze(THREE_TRIALS);
+  const [red, blue] = computeStats(dataset);
+  assert.equal(red.n, 3);
+  assert.equal(red.mean, 5);
+  assert.ok(Math.abs(red.slope - 0.6) < 1e-12);
+  assert.equal(red.equation, "y = 0.6x - 1");
+  assert.ok(Math.abs(red.r2 - 1) < 1e-12);
+  assert.equal(blue.n, 1);
+  assert.equal(blue.equation, "y = 0.4x - 2");
+});
+
+test("percent formatting and comparison sentences", () => {
+  assert.equal(formatPercent(4.1666), "4.2%");
+  assert.equal(formatPercent(31.58), "32%");
+  assert.equal(formatPercent(10), "10%");
+  assert.equal(formatPercent(0.04), "less than 0.1%");
+
+  const { dataset } = analyze(EXAMPLE);
+  assert.deepEqual(comparisonSentences(computeStats(dataset)), [
+    "Yellow's final value of 10 was 4.2% higher than Blue's final value of 9.6.",
+    "Yellow's final value of 10 was 32% higher than Green's final value of 7.6.",
+  ]);
+
+  const run = (text) => comparisonSentences(computeStats(analyze(text).dataset));
+  // Second highest is also the lowest nonzero: one sentence only.
+  assert.deepEqual(run("x,1,2\nA,0,10\nB,0,5\nC,0,0"), [
+    "A's final value of 10 was 100% higher than B's final value of 5.",
+  ]);
+  // Every other value is zero: no divide by zero, no sentence.
+  assert.deepEqual(run("x,1,2\nA,0,10\nB,0,0"), []);
+  // Tied highest value: skipped.
+  assert.deepEqual(run("x,1,2\nA,0,10\nB,0,10\nC,0,5"), []);
+  // Tied second highest: skipped, lowest nonzero still compared.
+  assert.deepEqual(run("x,1,2\nA,0,10\nB,0,6\nC,0,6\nD,0,4"), [
+    "A's final value of 10 was 150% higher than D's final value of 4.",
+  ]);
+  // Single condition and negative values: nothing to compare.
+  assert.deepEqual(run("x,1,2\nA,0,10"), []);
+  assert.deepEqual(run("x,1,2\nA,0,-1\nB,0,-3"), []);
+});
+
+test("summary states how trials were averaged", () => {
+  const all = analyze("x\t1\t2\nA\t1\t2\nA\t3\t4");
+  assert.match(summarize(all.dataset, computeStats(all.dataset)), /^Each value is the mean of 2 trials\. /);
+
+  const mixed = analyze(THREE_TRIALS);
+  const text = summarize(mixed.dataset, computeStats(mixed.dataset));
+  assert.match(text, /^Values for Red are means of repeated trials\. /);
+  assert.match(text, /Red's final value of 8 was 100% higher than Blue's final value of 4\./);
+
+  const none = analyze(EXAMPLE);
+  assert.doesNotMatch(summarize(none.dataset, computeStats(none.dataset)), /trials/);
+});
+
+test("copy table rows, TSV, and HTML", () => {
+  const { dataset } = analyze(THREE_TRIALS);
+  const rows = dataTable(dataset);
+  assert.deepEqual(rows, [
+    ["Time (min)", "5", "10", "15"],
+    ["Red", "2", "5", "8"],
+    ["Red SD", "1", "1", "1"],
+    ["Blue", "0", "2", "4"],
+  ]);
+  assert.equal(
+    toTSV(rows),
+    "Time (min)\t5\t10\t15\nRed\t2\t5\t8\nRed SD\t1\t1\t1\nBlue\t0\t2\t4",
+  );
+  const html = toHTML([["x", "1"], ["A & <B>", "2.5"]]);
+  assert.match(html, /^<table /);
+  assert.match(html, /<th [^>]*>A &amp; &lt;B&gt;<\/th>/);
+  assert.match(html, /<td [^>]*>2\.5<\/td>/);
+  assert.equal(html.includes("<B>"), false);
 });

@@ -116,17 +116,9 @@ export function parseData(text) {
   if (!header) return { ok: false, errors };
 
   const series = [];
-  const seen = new Set();
   for (const row of nonempty.slice(1)) {
     const parsed = parseSeriesRow(row, delimiter, header.x.length, errors);
-    if (!parsed) continue;
-    const key = parsed.label.toLowerCase();
-    if (seen.has(key)) {
-      errors.push({ line: row.line, message: `Duplicate condition name "${parsed.label}".` });
-      continue;
-    }
-    seen.add(key);
-    series.push(parsed);
+    if (parsed) series.push(parsed);
   }
 
   if (series.length === 0) {
@@ -233,6 +225,167 @@ function parseSeriesRow(row, delimiter, expected, errors) {
   return { label, values };
 }
 
+export function mean(values) {
+  return values.reduce((a, b) => a + b, 0) / values.length;
+}
+
+/** Sample standard deviation (n - 1). Returns NaN for fewer than 2 values. */
+export function sampleSd(values) {
+  const n = values.length;
+  if (n < 2) return NaN;
+  const m = mean(values);
+  const ss = values.reduce((a, v) => a + (v - m) * (v - m), 0);
+  return Math.sqrt(ss / (n - 1));
+}
+
+/** Standard error of the mean: SD divided by the square root of n. */
+export function standardError(values) {
+  return sampleSd(values) / Math.sqrt(values.length);
+}
+
+/**
+ * Trial rule: a trailing marker is removed from a condition name when it is
+ * set off by a space or one of - _ : , ( and reads T, Trial, Rep, Replicate,
+ * or Run followed by a number. "Red T1", "Red - Trial 2", "Red (Rep 3)", and
+ * "Red_run4" all become "Red". Identical names (ignoring case) also group.
+ * A name that would be stripped to nothing is kept as written.
+ */
+export function trialBase(label) {
+  const base = String(label)
+    .replace(/(?:\s+|\s*[-_:,(]\s*)\(?(?:trial|replicate|rep|run|t)\s*#?\d+\)?\s*$/i, "")
+    .trim();
+  return base || String(label).trim();
+}
+
+/**
+ * Average repeated rows per x. Rows group by trialBase(label), ignoring case.
+ * A condition with one row keeps its original label and values, with n = 1
+ * and no sd or se. A condition with 2 or more rows gets values (the means),
+ * n, sd, se, and the raw trials.
+ */
+export function groupTrials(dataset) {
+  const groups = new Map();
+  for (const s of dataset.series) {
+    const base = trialBase(s.label);
+    const key = base.toLowerCase();
+    if (!groups.has(key)) groups.set(key, { base, rows: [] });
+    groups.get(key).rows.push(s);
+  }
+  const series = [...groups.values()].map(({ base, rows }) => {
+    if (rows.length === 1) {
+      return { label: rows[0].label, values: rows[0].values, n: 1, sd: null, se: null, trials: [rows[0].values] };
+    }
+    const columns = dataset.x.map((_, i) => rows.map((r) => r.values[i]));
+    return {
+      label: base,
+      values: columns.map(mean),
+      n: rows.length,
+      sd: columns.map(sampleSd),
+      se: columns.map(standardError),
+      trials: rows.map((r) => r.values),
+    };
+  });
+  return { ...dataset, series };
+}
+
+/** Parse pasted text and average repeated trials. */
+export function analyze(text) {
+  const result = parseData(text);
+  if (!result.ok) return result;
+  return { ...result, dataset: groupTrials(result.dataset) };
+}
+
+/** Least-squares line. Returns null when there are fewer than 2 points or no x spread. */
+export function linearFit(xs, ys) {
+  const n = xs.length;
+  if (n < 2 || ys.length !== n) return null;
+  const mx = mean(xs);
+  const my = mean(ys);
+  let sxx = 0;
+  let sxy = 0;
+  let syy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - mx;
+    const dy = ys[i] - my;
+    sxx += dx * dx;
+    sxy += dx * dy;
+    syy += dy * dy;
+  }
+  if (sxx <= TINY) return null;
+  const slope = sxy / sxx;
+  const intercept = my - slope * mx;
+  const r2 = syy <= TINY ? NaN : (sxy * sxy) / (sxx * syy);
+  return { slope, intercept, r2 };
+}
+
+export function formatCoef(n) {
+  if (!Number.isFinite(n) || Math.abs(n) < TINY) return "0";
+  return String(Number(n.toPrecision(3)));
+}
+
+export function formatEquation({ slope, intercept }) {
+  const m = formatCoef(slope);
+  const b = formatCoef(intercept);
+  if (m === "0") return `y = ${b}`;
+  const mPart = `y = ${m}x`;
+  if (b === "0") return mPart;
+  return b.startsWith("-") ? `${mPart} - ${b.slice(1)}` : `${mPart} + ${b}`;
+}
+
+export function formatR2(r2) {
+  if (!Number.isFinite(r2)) return "—";
+  return String(Number(r2.toFixed(3)));
+}
+
+export function formatPercent(p) {
+  const abs = Math.abs(p);
+  if (abs < 0.1) return "less than 0.1%";
+  if (abs >= 10) return `${Math.round(p)}%`;
+  return `${Number(p.toFixed(1))}%`;
+}
+
+function cell(n) {
+  return Number.isFinite(n) ? formatNumber(n) : "";
+}
+
+/** Rows of strings for the averaged data, with an SD row after each condition that has trials. */
+export function dataTable(dataset) {
+  const rows = [[dataset.xLabel || "x", ...dataset.x.map(cell)]];
+  for (const s of dataset.series) {
+    rows.push([s.label, ...s.values.map(cell)]);
+    if (s.sd) rows.push([`${s.label} SD`, ...s.sd.map(cell)]);
+  }
+  return rows;
+}
+
+export function toTSV(rows) {
+  return rows.map((r) => r.join("\t")).join("\n");
+}
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function toHTML(rows) {
+  const style = "border:1px solid #999;padding:2px 6px";
+  const body = rows
+    .map((r, ri) => {
+      const cells = r
+        .map((c, ci) => {
+          const tag = ri === 0 || ci === 0 ? "th" : "td";
+          return `<${tag} style="${style}">${escapeHtml(c)}</${tag}>`;
+        })
+        .join("");
+      return `<tr>${cells}</tr>`;
+    })
+    .join("");
+  return `<table style="border-collapse:collapse">${body}</table>`;
+}
+
 export function computeStats(dataset) {
   const { x, series } = dataset;
   const xSpan = x.length >= 2 ? x[x.length - 1] - x[0] : NaN;
@@ -247,14 +400,20 @@ export function computeStats(dataset) {
       Number.isFinite(xSpan) && xSpan !== 0
         ? (values[values.length - 1] - values[0]) / xSpan
         : NaN;
+    const fit = linearFit(x, values);
     return {
       label: s.label,
+      n: s.n ?? 1,
       mean,
       min,
       max,
       range,
       rate,
       final: values[values.length - 1],
+      slope: fit ? fit.slope : NaN,
+      intercept: fit ? fit.intercept : NaN,
+      r2: fit ? fit.r2 : NaN,
+      equation: fit ? formatEquation(fit) : "",
     };
   });
 }
@@ -344,10 +503,51 @@ export function increaseSlowdown(dataset, series) {
   return null;
 }
 
+/**
+ * Percent comparisons of final values. Compares the highest condition with the
+ * second highest and with the lowest nonzero one. Skipped when the highest is
+ * tied or not positive, when a comparison side is tied, and when the other
+ * value is zero or negative (no percent is computed against those).
+ */
+export function comparisonSentences(stats) {
+  const rows = stats.filter((s) => Number.isFinite(s.final));
+  if (rows.length < 2) return [];
+  const hi = Math.max(...rows.map((s) => s.final));
+  const top = rows.filter((s) => nearlyEqual(s.final, hi));
+  if (top.length !== 1 || hi <= 0) return [];
+  const rest = rows.filter((s) => s.final > TINY && !nearlyEqual(s.final, hi));
+  if (!rest.length) return [];
+  const second = Math.max(...rest.map((s) => s.final));
+  const low = Math.min(...rest.map((s) => s.final));
+  const secondRows = rest.filter((s) => nearlyEqual(s.final, second));
+  const lowRows = rest.filter((s) => nearlyEqual(s.final, low));
+  const sentence = (a, b) => {
+    const p = ((a.final - b.final) / b.final) * 100;
+    return `${a.label}'s final value of ${formatNumber(a.final)} was ${formatPercent(p)} higher than ${b.label}'s final value of ${formatNumber(b.final)}.`;
+  };
+  const out = [];
+  if (secondRows.length === 1) out.push(sentence(top[0], secondRows[0]));
+  const sameRow = secondRows.length === 1 && lowRows.length === 1 && secondRows[0] === lowRows[0];
+  if (lowRows.length === 1 && !sameRow) out.push(sentence(top[0], lowRows[0]));
+  return out;
+}
+
+function trialSentence(dataset) {
+  const multi = dataset.series.filter((s) => (s.n ?? 1) > 1);
+  if (!multi.length) return "";
+  const n = multi[0].n;
+  if (multi.length === dataset.series.length && multi.every((s) => s.n === n)) {
+    return `Each value is the mean of ${n} trials.`;
+  }
+  return `Values for ${listNames(multi.map((s) => s.label))} are means of repeated trials.`;
+}
+
 export function summarize(dataset, stats) {
   if (!dataset.series.length || !stats.length) return "";
   const unit = rateUnit(dataset.xLabel);
   const sentences = [];
+  const trials = trialSentence(dataset);
+  if (trials) sentences.push(trials);
 
   const hiF = Math.max(...stats.map((s) => s.final));
   const loF = Math.min(...stats.map((s) => s.final));
@@ -367,6 +567,7 @@ export function summarize(dataset, stats) {
     sentences.push(
       `${listNames(loNames)} had the lowest final value, at ${formatNumber(loF)}.`,
     );
+    sentences.push(...comparisonSentences(stats));
   }
 
   const hiMean = Math.max(...stats.map((s) => s.mean));
