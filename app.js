@@ -1,5 +1,6 @@
 import {
   EXAMPLE,
+  FORMAT_EXAMPLES,
   analyze,
   computeStats,
   summarize,
@@ -873,7 +874,35 @@ els.resetChart.addEventListener("click", () => {
   resetChartSettings();
 });
 
+const FORMAT_TITLES = { single: "One trial", trials: "Several trials", csv: "CSV" };
+
+function renderFormatExamples() {
+  const root = document.getElementById("format-examples");
+  if (!root) return;
+  root.replaceChildren();
+  for (const [key, text] of Object.entries(FORMAT_EXAMPLES)) {
+    const wrap = document.createElement("div");
+    wrap.className = "format-example";
+    const cap = document.createElement("p");
+    cap.className = "caption";
+    cap.textContent = FORMAT_TITLES[key] || key;
+    const pre = document.createElement("pre");
+    pre.textContent = text;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    btn.textContent = "Use example";
+    btn.addEventListener("click", () => {
+      els.data.value = text;
+      els.data.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    wrap.append(cap, pre, btn);
+    root.append(wrap);
+  }
+}
+
 fillOptionInputs();
 renderSaveList();
+renderFormatExamples();
 els.data.value = EXAMPLE;
 refresh();

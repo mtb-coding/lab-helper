@@ -17,6 +17,20 @@
         <label id="data-label" for="data">Data</label>
         <textarea id="data" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
         <ul id="errors" class="errors" hidden></ul>
+        <details class="customize" id="format">
+          <summary>Format</summary>
+          <div class="customize-body format-body">
+            <p>The first row lists the x-values. It may start with a label, such as Time (min). Each later row starts with a condition name, then one number for each x-value.</p>
+            <p>The app chooses one delimiter for the whole paste. If the text contains a tab, every row is split on tabs. That is the format Google Sheets copies. If there is no tab but there is a comma, rows are read as CSV, and cells may be quoted. Otherwise, rows are split on spaces.</p>
+            <p>A condition name may include spaces. In a tab or CSV paste, the name is the first cell. In a space-separated paste, the name is every word before the first number, so Light Blue 3 5 8 is a valid row.</p>
+            <p>Numbers may include a decimal point or a minus sign.</p>
+            <p>Blank lines are ignored. A trailing empty cell is ignored. A blank or non-numeric value in the middle of a row is an error, and that row is skipped. A row with the wrong number of values is also skipped. Other valid rows are still used. If the first row has no x-values or contains a non-numeric x-value, nothing is graphed.</p>
+            <p>Rows for the same condition are averaged at each x-value. Names that match, ignoring capitalization, are grouped. A trailing trial marker is removed first, so Red T1, Red - Trial 2, Red (Rep 3), and Red_run4 all group as Red. The marker must be T, Trial, Rep, Replicate, or Run, followed by a number, and it must follow a space or one of - _ : , (. A name such as Red 1 is not grouped. A condition that appears only once keeps the name you typed, even if it includes a trial marker.</p>
+            <p>Errors appear under the data box. When the problem is in a specific row, the message starts with that line number.</p>
+            <h3>Examples</h3>
+            <div id="format-examples"></div>
+          </div>
+        </details>
         <details class="customize" id="saves">
           <summary>Saved</summary>
           <div class="customize-body">

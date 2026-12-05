@@ -298,3 +298,34 @@ tbody tr:last-child td {
   min-width: 0;
   min-height: var(--tap);
 }
+
+.format-body p {
+  margin: 0 0 0.55rem;
+}
+
+.format-body h3 {
+  margin: 0.75rem 0 0.4rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.format-example {
+  margin: 0 0 0.7rem;
+}
+
+.format-example .caption {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+}
+
+.format-example pre {
+  margin: 0 0 0.35rem;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--line);
+  overflow-x: auto;
+  font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.35;
+  white-space: pre;
+  background: #fff;
+}

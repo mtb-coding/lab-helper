@@ -9,6 +9,27 @@ export const EXAMPLE = [
   "Blue\t3\t5\t8\t9\t9.6\t9.6",
 ].join("\n");
 
+export const FORMAT_EXAMPLES = {
+  single: [
+    "Time (min)\t5\t10\t15\t20",
+    "Dark\t0\t0\t0\t0",
+    "Red\t1.3\t3.6\t7.7\t8.3",
+    "Blue\t3\t5\t8\t9",
+  ].join("\n"),
+  trials: [
+    "Time (min)\t5\t10\t15",
+    "Red T1\t1\t4\t7",
+    "Red T2\t2\t5\t8",
+    "Red T3\t3\t6\t9",
+    "Blue\t0\t2\t4",
+  ].join("\n"),
+  csv: [
+    "Time (min),5,10,15,20",
+    "Dark,0,0,0,0",
+    "Light Blue,3,5,8,9",
+  ].join("\n"),
+};
+
 const TINY = 1e-9;
 const LEVEL_FRAC = 0.01;
 const LEVEL_ABS = 0.05;

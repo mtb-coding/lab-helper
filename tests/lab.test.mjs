@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   EXAMPLE,
+  FORMAT_EXAMPLES,
   parseData,
   computeStats,
   summarize,
@@ -415,4 +416,25 @@ test("copy table rows, TSV, and HTML", () => {
   assert.match(html, /<th [^>]*>A &amp; &lt;B&gt;<\/th>/);
   assert.match(html, /<td [^>]*>2\.5<\/td>/);
   assert.equal(html.includes("<B>"), false);
+});
+
+test("each format guide example parses without errors", () => {
+  const keys = Object.keys(FORMAT_EXAMPLES);
+  assert.deepEqual(keys, ["single", "trials", "csv"]);
+  for (const key of keys) {
+    const result = analyze(FORMAT_EXAMPLES[key]);
+    assert.equal(result.ok, true, key);
+    assert.deepEqual(result.errors, [], key);
+    assert.ok(result.dataset.series.length > 0, key);
+  }
+  const single = analyze(FORMAT_EXAMPLES.single);
+  assert.equal(single.dataset.xLabel, "Time (min)");
+  assert.deepEqual(single.dataset.series.map((s) => s.label), ["Dark", "Red", "Blue"]);
+  const trials = analyze(FORMAT_EXAMPLES.trials);
+  assert.deepEqual(trials.dataset.series.map((s) => ({ label: s.label, n: s.n })), [
+    { label: "Red", n: 3 },
+    { label: "Blue", n: 1 },
+  ]);
+  const csv = analyze(FORMAT_EXAMPLES.csv);
+  assert.equal(csv.dataset.series[1].label, "Light Blue");
 });
